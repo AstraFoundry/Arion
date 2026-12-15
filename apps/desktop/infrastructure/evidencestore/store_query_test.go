@@ -219,3 +219,55 @@ func TestSourceReceiptFollowsOutboxLifetime(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradeRechecksOnlyLegacyNowledgeSourceReceiptsOnce(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	store := openStore(t, path)
+	nm := ports.MemoryTarget{Kind: domain.MemoryTargetNowledge, ID: "library"}
+	pc := ports.MemoryTarget{Kind: domain.MemoryTargetPowerContext, ID: "other"}
+	records := []domain.Evidence{fixtureEvidence("source", "Sample one", time.Now()), fixtureEvidence("other", "Sample two", time.Now())}
+	if _, err := store.Append(ctx, records, []ports.MemoryTarget{nm, pc}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := store.BeginSource(ctx, nm, "source"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveSource(ctx, nm, "source", "remote", true); err != nil {
+		t.Fatal(err)
+	}
+	delivered := map[string]ports.MemoryAttempt{"source": {Delivered: true}, "other": {Delivered: true}}
+	for _, target := range []ports.MemoryTarget{pc, nm} {
+		if err := store.RecordAttempt(ctx, target, delivered); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := execute(ctx, store.db, "PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	reopen := func() {
+		t.Helper()
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		store = openStore(t, path)
+	}
+	check := func(target ports.MemoryTarget, want int) {
+		t.Helper()
+		rows, err := store.Due(ctx, ports.MemoryOutboxQuery{Target: target, Sources: []domain.EvidenceSourceKind{domain.EvidenceSelection}, DueAt: time.Now(), Limit: 5})
+		if err != nil || len(rows) != want || want > 0 && rows[0].Evidence.SourceID != "source" {
+			t.Fatalf("due %v after upgrade = %v, %v", target, rows, err)
+		}
+	}
+	reopen()
+	check(nm, 1)
+	check(pc, 0)
+	if id, retry, queued, err := store.BeginSource(ctx, nm, "source"); err != nil || id != "remote" || !retry || !queued {
+		t.Fatal("upgrade lost remote binding")
+	}
+	if err := store.RecordAttempt(ctx, nm, delivered); err != nil {
+		t.Fatal(err)
+	}
+	reopen()
+	check(nm, 0)
+}

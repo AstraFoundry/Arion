@@ -17,7 +17,8 @@ const (
 	MCPResultLimit = 20
 	// MCPTextBytes is the most text one result carries.
 	MCPTextBytes    = 2 * 1024
-	mcpRecallBudget = 15 * time.Second
+	mcpRecallBudget = 14 * time.Second
+	mcpPeerGrace    = 500 * time.Millisecond
 )
 
 var (
@@ -86,28 +87,64 @@ func RecallEvidence(ctx context.Context, prefs MemoryPreferences, gateway ports.
 	if len(selected) == 0 || gateway == nil {
 		return nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Reserve time for redaction and the local socket response, even when
+	// the caller supplies a shorter deadline than the app's transport.
 	deadline := time.Now().Add(mcpRecallBudget)
-	ctx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
-	var records []domain.Evidence
-	var first error
-	for _, destination := range selected {
-		if err := ctx.Err(); err != nil {
-			if first == nil {
-				first = err
-			}
-			break
+	if until, ok := ctx.Deadline(); ok {
+		if reserved := until.Add(-time.Until(until) / 10); reserved.Before(deadline) {
+			deadline = reserved
 		}
-		recalled, err := gateway.Recall(ctx, destination.Target, ports.MemoryRecallRequest{
-			Scope: query.Scope, Query: text, Deadline: deadline,
-		})
-		if err != nil {
+	}
+	work, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	type response struct {
+		index int
+		items []domain.Evidence
+		err   error
+	}
+	replies := make(chan response, len(selected))
+	request := ports.MemoryRecallRequest{Scope: query.Scope, Query: text, Deadline: deadline, MaxTextBytes: MCPTextBytes}
+	for i, destination := range selected {
+		go func() {
+			items, err := gateway.Recall(work, destination.Target, request)
+			replies <- response{i, items, err}
+		}()
+	}
+	// An empty response must not shorten a peer's opportunity to find a hit.
+	ordered := make([]response, len(selected))
+	var grace <-chan time.Time
+	var first error
+collect:
+	for range selected {
+		select {
+		case reply := <-replies:
+			ordered[reply.index] = reply
+			if reply.err == nil && len(reply.items) > 0 && grace == nil && len(selected) > 1 {
+				grace = time.After(mcpPeerGrace)
+			}
+		case <-grace:
+			break collect
+		case <-work.Done():
+			first = work.Err()
+			break collect
+		}
+	}
+	cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var records []domain.Evidence
+	for _, reply := range ordered {
+		if reply.err != nil {
 			if first == nil {
-				first = err
+				first = reply.err
 			}
 			continue
 		}
-		records = append(records, recalled...)
+		records = append(records, reply.items...)
 	}
 	if len(records) == 0 && first != nil {
 		return nil, first

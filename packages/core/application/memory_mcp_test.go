@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"arion.local/core/domain"
@@ -80,4 +81,57 @@ func TestMCPRecallRedactsAndSurfacesTotalFailure(t *testing.T) {
 	if got, err := RecallEvidence(ctx, MemoryPreferences{}, gateway, []MemoryDestination{target}, MCPQuery{Query: "see"}); got != nil || !errors.Is(err, ErrPortalOff) {
 		t.Fatalf("portal off recall = %#v, %v", got, err)
 	}
+}
+
+func TestMCPRecallReturnsHealthyTargetAndCancelsStalledPeer(t *testing.T) {
+	for _, slow := range []string{"one", "two"} {
+		synctest.Test(t, func(t *testing.T) {
+			cancelled := make(chan struct{})
+			gate := &memoryTestGateway{recall: func(ctx context.Context, target ports.MemoryTarget, request ports.MemoryRecallRequest) ([]domain.Evidence, error) {
+				if request.MaxTextBytes != MCPTextBytes || request.Deadline.IsZero() {
+					t.Error("missing response bounds")
+				}
+				if target.ID == slow {
+					<-ctx.Done()
+					close(cancelled)
+					return nil, ctx.Err()
+				}
+				return []domain.Evidence{{Text: "Healthy"}}, nil
+			}}
+			targets := []MemoryDestination{{Target: ports.MemoryTarget{ID: "one"}}, {Target: ports.MemoryTarget{ID: "two"}}}
+			start := time.Now()
+			got, err := RecallEvidence(t.Context(), MemoryPreferences{Enabled: true}, gate, targets, MCPQuery{Query: "test"})
+			if err != nil || len(got) != 1 || got[0].Text != "Healthy" || time.Since(start) != mcpPeerGrace {
+				t.Fatalf("result %v, %v in %s", got, err, time.Since(start))
+			}
+			<-cancelled
+		})
+	}
+}
+
+func TestMCPRecallWaitsPastEmptyResultAndReservesSocketTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		targets := []MemoryDestination{{Target: ports.MemoryTarget{ID: "one"}}, {Target: ports.MemoryTarget{ID: "two"}}}
+		gate := &memoryTestGateway{recall: func(ctx context.Context, target ports.MemoryTarget, _ ports.MemoryRecallRequest) ([]domain.Evidence, error) {
+			if target.ID == "one" {
+				return nil, nil
+			}
+			select {
+			case <-time.After(time.Second):
+				return []domain.Evidence{{Text: "Second"}}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}
+		got, err := RecallEvidence(t.Context(), MemoryPreferences{Enabled: true}, gate, targets, MCPQuery{Query: "test"})
+		if err != nil || len(got) != 1 || got[0].Text != "Second" {
+			t.Fatalf("premature empty recall: %v %v", got, err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err = RecallEvidence(ctx, MemoryPreferences{Enabled: true}, gate, targets, MCPQuery{Query: "test", Target: "two"})
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			t.Fatalf("did not reserve response time: %v, %v", err, ctx.Err())
+		}
+	})
 }

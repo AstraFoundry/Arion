@@ -219,9 +219,10 @@ func (g *Gateway) Recall(ctx context.Context, target ports.MemoryTarget, request
 		return nil, err
 	}
 	input := struct {
-		Scope string `json:"scope_id"`
-		Query string `json:"query"`
-	}{bound.scope, gateway.ScopedQuery(request)}
+		Scope    string `json:"scope_id"`
+		Query    string `json:"query"`
+		MaxBytes int    `json:"max_bytes,omitempty"`
+	}{bound.scope, gateway.ScopedQuery(request), request.MaxTextBytes}
 	var response struct{ Schema, Status, Content string }
 	if err := gateway.Request(ctx, g.client, conn, http.MethodPost, "/v1/context/prepare", input, &response, http.StatusOK, false); err != nil {
 		return nil, err
@@ -235,6 +236,14 @@ func (g *Gateway) Recall(ctx context.Context, target ports.MemoryTarget, request
 	case "ready":
 		if request.VocabularyOnly {
 			return vocabularyEvidence(response.Content)
+		}
+		// Let the server budget whole items with their trust notice and
+		// citations. Never pass an oversized envelope to generic text clipping.
+		if request.MaxTextBytes > 0 {
+			response.Content, _ = domain.RedactEvidence(response.Content)
+			if len(response.Content) > request.MaxTextBytes {
+				return nil, ports.MemoryCodeHealth
+			}
 		}
 		if response.Content != "" {
 			return []domain.Evidence{{Text: response.Content}}, nil

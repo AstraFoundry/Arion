@@ -141,6 +141,19 @@ func (s *DeliveryService) deliverDue(ctx context.Context, query ports.MemoryOutb
 		return 0, err
 	}
 	err = s.gateway.Capture(ctx, query.Target, evidence)
+	if errors.Is(err, ports.ErrMemoryPending) {
+		// Keep accepted jobs in the durable outbox without reporting an
+		// outage or blocking newer records while the gateway processes them.
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		next := s.clock.Now().Add(30 * time.Second)
+		attempts := make(map[string]ports.MemoryAttempt, len(rows))
+		for _, row := range rows {
+			attempts[row.Evidence.SourceID] = ports.MemoryAttempt{RetryAt: next}
+		}
+		return 0, s.store.RecordAttempt(ctx, query.Target, attempts)
+	}
 	var conflict ports.MemoryCaptureConflict
 	if errors.As(err, &conflict) {
 		return s.finish(ctx, query.Target, rows, conflict)

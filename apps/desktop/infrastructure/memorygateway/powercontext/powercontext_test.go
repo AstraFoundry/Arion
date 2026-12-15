@@ -171,3 +171,35 @@ func TestVocabularyRecallSeparatesPolicyAndCitations(t *testing.T) {
 		}
 	}
 }
+
+func TestRecallPassesByteBudgetAndRejectsOversizedEnvelopes(t *testing.T) {
+	const limit = 2048
+	const prefix = "Policy\n\nBEGIN_POWERCONTEXT_PREPARED_CONTEXT_V1\n"
+	const suffix = "\nEND_POWERCONTEXT_PREPARED_CONTEXT_V1"
+	content := prefix + `{"trust":"untrusted_history","items":[{"citation":{"ref":"item"},"content":"Example"}]}` + suffix
+	client := contracttest.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Max int `json:"max_bytes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Max != limit {
+			t.Fatal("missing context budget")
+		}
+		if err := json.NewEncoder(w).Encode(map[string]string{"schema": "powercontext.prepared-context.v1", "status": "ready", "content": content}); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	target := ports.MemoryTarget{Kind: domain.MemoryTargetPowerContext, ID: "conn"}
+	g := New(client, func(context.Context, ports.MemoryTarget) (Connection, error) {
+		return Connection{Endpoint: contracttest.Endpoint}, nil
+	}, nil, "")
+	g.limits.Store(target, binding{scope: "scope", limit: 128})
+	request := ports.MemoryRecallRequest{Query: "sample", MaxTextBytes: limit}
+	got, err := g.Recall(t.Context(), target, request)
+	if err != nil || len(got) != 1 || got[0].Text != content {
+		t.Fatal("bounded envelope changed", err)
+	}
+	content = strings.Replace(content, "Example", strings.Repeat("字", 800), 1)
+	if got, err := g.Recall(t.Context(), target, request); !errors.Is(err, ports.MemoryCodeHealth) || len(got) > 0 {
+		t.Fatal("oversized envelope reached generic clipping")
+	}
+}

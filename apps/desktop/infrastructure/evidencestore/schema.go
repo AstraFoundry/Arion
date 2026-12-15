@@ -4,7 +4,7 @@ import "context"
 
 const (
 	applicationID = 1095911758
-	schemaVersion = 1
+	schemaVersion = 2
 )
 
 var schema = []string{
@@ -41,6 +41,7 @@ var schema = []string{
 
 func (s *Store) initialize(ctx context.Context, existing bool) error {
 	db := s.db
+	version := 1
 	for _, pragma := range []string{
 		"PRAGMA temp_store=MEMORY", "PRAGMA foreign_keys=ON",
 		"PRAGMA secure_delete=ON", "PRAGMA synchronous=FULL",
@@ -50,7 +51,7 @@ func (s *Store) initialize(ctx context.Context, existing bool) error {
 		}
 	}
 	if existing {
-		var application, version int
+		var application int
 		err := db.run(ctx, "PRAGMA application_id", nil, func(row row) error {
 			application = row.number(0)
 			return nil
@@ -64,7 +65,7 @@ func (s *Store) initialize(ctx context.Context, existing bool) error {
 		}); err != nil {
 			return err
 		}
-		if application != applicationID || version != schemaVersion {
+		if application != applicationID || (version != 1 && version != schemaVersion) {
 			return StoreCorrupt
 		}
 		// An empty result means the page authentication checks passed.
@@ -92,6 +93,18 @@ func (s *Store) initialize(ctx context.Context, existing bool) error {
 			FOREIGN KEY(kind, target_id, source_id) REFERENCES outbox(kind, target_id, source_id)
 			ON DELETE CASCADE) WITHOUT ROWID`); err != nil {
 			return err
+		}
+		if version == 1 {
+			// V1 acknowledged Library jobs at enqueue time. Recheck those
+			// receipts once, leaving thread appends and other targets alone.
+			if err := execute(ctx, db, `UPDATE outbox SET delivered=0
+				WHERE delivered=1 AND (kind,target_id,source_id) IN
+				(SELECT kind,target_id,source_id FROM nowledge_sources WHERE queued=1 AND remote_id!='')`); err != nil {
+				return err
+			}
+			if err := execute(ctx, db, "PRAGMA user_version = 2"); err != nil {
+				return err
+			}
 		}
 		return execute(ctx, db, "CREATE TABLE IF NOT EXISTS agent_activations (client TEXT PRIMARY KEY NOT NULL, since TEXT NOT NULL) WITHOUT ROWID")
 	}); err != nil {

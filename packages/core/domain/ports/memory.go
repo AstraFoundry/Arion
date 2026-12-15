@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"arion.local/core/domain"
@@ -28,9 +29,11 @@ type MemoryRecallRequest struct {
 	// VocabularyOnly requests evidence bodies without model instructions,
 	// citations or serialization. Agent-facing recall preserves trust boundaries.
 	VocabularyOnly bool
-	Scope          MemoryScope
-	Query          string
-	Deadline       time.Time
+	// MaxTextBytes bounds each prepared context at the gateway. Zero uses the provider default.
+	MaxTextBytes int
+	Scope        MemoryScope
+	Query        string
+	Deadline     time.Time
 }
 
 type MemoryGatewayCapabilities struct {
@@ -65,6 +68,9 @@ const (
 )
 
 func (code MemoryFailureCode) Error() string { return string(code) }
+
+// ErrMemoryPending means the remote job was accepted but still needs verification.
+var ErrMemoryPending = errors.New("MEMORY_PENDING")
 
 // MemoryCaptureConflict identifies an immutable source_id collision.
 type MemoryCaptureConflict struct{}

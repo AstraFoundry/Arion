@@ -29,13 +29,44 @@ func (g *Gateway) ingest(ctx context.Context, target ports.MemoryTarget, conn Co
 	if err != nil {
 		return bindingError(ctx)
 	}
-	if queued {
-		return ctx.Err()
-	}
 	// Choose the exact filename ourselves rather than relying on server sanitization.
 	name := fmt.Sprintf("arion-%x.md", sha256.Sum256([]byte(record.SourceID)))
-	if retry && id == "" {
-		id, queued, err = g.reconcile(ctx, conn, name, record.Text)
+	if queued && id == "" {
+		return ports.MemoryCodeHealth
+	}
+	if id != "" {
+		if !validSourceID(id) {
+			return ports.MemoryCodeHealth
+		}
+		// A process crash can lose a queued extraction even after HTTP 202.
+		// Check the receipt before repeating any side effect, including after
+		// a lost extraction response. Never upload the document again.
+		var detail struct{ Source librarySource }
+		path := "/sources/" + url.PathEscape(id) + "?space_id=" + url.QueryEscape(g.space)
+		if err := gateway.Request(ctx, g.client, conn, http.MethodGet, path, nil, &detail, http.StatusOK, false); err != nil {
+			return err
+		}
+		source := detail.Source
+		if source.ID != id || source.Space != g.space || source.Name != name {
+			return ports.MemoryCodeHealth
+		}
+		if source.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(record.Text))) {
+			return ports.MemoryCaptureConflict{}
+		}
+		switch source.State {
+		case "extracted":
+			return ctx.Err()
+		case "indexed":
+			return g.extract(ctx, target, conn, record.SourceID, id)
+		case "extracting", "processing":
+			return ports.ErrMemoryPending
+		default:
+			return ports.MemoryCodeHealth
+		}
+	}
+	var extracted bool
+	if retry {
+		id, extracted, err = g.reconcile(ctx, conn, name, record.Text)
 		if err != nil {
 			return err
 		}
@@ -57,17 +88,25 @@ func (g *Gateway) ingest(ctx context.Context, target ports.MemoryTarget, conn Co
 		if result.Name != name {
 			return ports.MemoryCodeHealth
 		}
-		id, queued = result.ID, result.State == "extracted"
+		id, extracted = result.ID, result.State == "extracted"
 	}
-	if strings.TrimSpace(id) == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") {
+	if !validSourceID(id) {
 		return ports.MemoryCodeHealth
 	}
-	if err := g.bindings.SaveSource(ctx, target, record.SourceID, id, queued); err != nil {
+	if err := g.bindings.SaveSource(ctx, target, record.SourceID, id, extracted); err != nil {
 		return bindingError(ctx)
 	}
-	if queued {
+	if extracted {
 		return ctx.Err()
 	}
+	return g.extract(ctx, target, conn, record.SourceID, id)
+}
+
+func validSourceID(id string) bool {
+	return strings.TrimSpace(id) != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\")
+}
+
+func (g *Gateway) extract(ctx context.Context, target ports.MemoryTarget, conn Connection, localID, id string) error {
 	path := "/sources/" + url.PathEscape(id) + "/extract?space_id=" + url.QueryEscape(g.space)
 	var task struct {
 		Status string
@@ -79,10 +118,10 @@ func (g *Gateway) ingest(ctx context.Context, target ports.MemoryTarget, conn Co
 	if task.ID != id || (task.Status != "queued" && task.Status != "already_queued") {
 		return ports.MemoryCodeHealth
 	}
-	if err := g.bindings.SaveSource(ctx, target, record.SourceID, id, true); err != nil {
+	if err := g.bindings.SaveSource(ctx, target, localID, id, true); err != nil {
 		return bindingError(ctx)
 	}
-	return ctx.Err()
+	return ports.ErrMemoryPending
 }
 
 // Only an ambiguous upload needs reconciliation. Search indexes can lag behind
@@ -96,13 +135,7 @@ func (g *Gateway) reconcile(ctx context.Context, conn Connection, name, content 
 		path := fmt.Sprintf("/sources?space_id=%s&limit=%d&offset=%d", url.QueryEscape(g.space), pageSize, offset)
 		var page struct {
 			Total   *int
-			Sources []struct {
-				ID     string
-				Space  string `json:"space_id"`
-				Name   string `json:"original_name"`
-				SHA256 string `json:"sha256"`
-				State  string `json:"lifecycle_state"`
-			}
+			Sources []librarySource
 		}
 		if err := gateway.Request(ctx, g.client, conn, http.MethodGet, path, nil, &page, http.StatusOK, false); err != nil {
 			return "", false, err
@@ -130,4 +163,12 @@ func (g *Gateway) reconcile(ctx context.Context, conn Connection, name, content 
 			return "", false, ports.MemoryCodeHealth
 		}
 	}
+}
+
+type librarySource struct {
+	ID     string
+	Space  string `json:"space_id"`
+	Name   string `json:"original_name"`
+	SHA256 string `json:"sha256"`
+	State  string `json:"lifecycle_state"`
 }

@@ -70,6 +70,11 @@ func TestDocumentedContracts(t *testing.T) {
 			}
 			ingests.Add(1)
 			fmt.Fprintf(w, `{"source_id":"server-source","original_name":%q,"is_duplicate":false}`, body["name"])
+		case "GET /sources/server-source":
+			if r.URL.Query().Get("space_id") != "test-space" {
+				t.Error("lost receipt space")
+			}
+			fmt.Fprintf(w, `{"source":{"id":"server-source","space_id":"test-space","original_name":"arion-%x.md","sha256":"%x","lifecycle_state":"extracted"}}`, sha256.Sum256([]byte("placeholder-source")), sha256.Sum256([]byte("Placeholder evidence")))
 		case "POST /sources/server-source/extract":
 			if r.URL.Query().Get("space_id") != "test-space" {
 				t.Error("lost space")
@@ -125,9 +130,13 @@ func TestDocumentedContracts(t *testing.T) {
 		SourceKind: domain.EvidenceAgents, SourceID: "placeholder-turn", Text: "Placeholder reply",
 		CapturedAt: selection.CapturedAt, AgentSession: "session-id", AgentClient: "codex", AgentTurn: "turn-id", AgentRole: domain.AgentRoleAssistant,
 	}
-	for range 2 {
+	for attempt := range 2 {
 		for _, record := range []domain.Evidence{selection, turn} {
-			if err := gateway.Capture(ctx, target, []domain.Evidence{record}); err != nil {
+			var want error
+			if attempt == 0 && record.SourceID == selection.SourceID {
+				want = ports.ErrMemoryPending
+			}
+			if err := gateway.Capture(ctx, target, []domain.Evidence{record}); !errors.Is(err, want) {
 				t.Fatal(err)
 			}
 		}
@@ -210,6 +219,12 @@ func TestSourceResumesAmbiguousIngestAndFailedExtraction(t *testing.T) {
 				return
 			}
 			fmt.Fprintf(w, `{"total":2,"sources":[{"space_id":"default","id":"remote","original_name":%q,"sha256":"%x"}]}`, name, sha256.Sum256([]byte(record.Text)))
+		case "/sources/remote":
+			state := "indexed"
+			if extracts >= 3 {
+				state = "extracted"
+			}
+			fmt.Fprintf(w, `{"source":{"id":"remote","space_id":"default","original_name":%q,"sha256":"%x","lifecycle_state":%q}}`, name, sha256.Sum256([]byte(record.Text)), state)
 		case "/sources/remote/extract":
 			extracts++
 			if extracts == 1 {
@@ -222,13 +237,13 @@ func TestSourceResumesAmbiguousIngestAndFailedExtraction(t *testing.T) {
 			t.Fatal(r.URL.Path)
 		}
 	}))
-	for i, want := range []error{ports.MemoryCodeUnreachable, ports.MemoryCodeUnreachable, nil, nil} {
+	for i, want := range []error{ports.MemoryCodeUnreachable, ports.MemoryCodeUnreachable, ports.ErrMemoryPending, ports.ErrMemoryPending, nil} {
 		err := New(client, testResolve, bindings, "").Capture(t.Context(), target, []domain.Evidence{record})
 		if !errors.Is(err, want) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
-	if ingests != 1 || pages != 2 || extracts != 2 {
+	if ingests != 1 || pages != 2 || extracts != 3 {
 		t.Fatalf("ingests=%d pages=%d extracts=%d", ingests, pages, extracts)
 	}
 }
@@ -257,6 +272,36 @@ func TestAmbiguousSourceNeverResendsOnUnverifiedLibraryPage(t *testing.T) {
 		err := New(client, testResolve, bindings, "").Capture(t.Context(), target, []domain.Evidence{record})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("reconciliation = %v, want %v", err, tc.want)
+		}
+	}
+}
+
+func TestQueuedSourceChecksIdentityAndStateBeforeRequeue(t *testing.T) {
+	target := ports.MemoryTarget{Kind: domain.MemoryTargetNowledge, ID: "target"}
+	record := domain.Evidence{SourceKind: domain.EvidenceDictation, SourceID: "local", Text: "ExampleAPI", CapturedAt: time.Unix(1, 0)}
+	bindings := fixtureThreads{}
+	if err := bindings.SaveSource(t.Context(), target, "local", "remote", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, space, text, state string
+		want                   error
+	}{
+		{"remote", "default", "ExampleAPI", "extracted", nil},
+		{"remote", "default", "ExampleAPI", "extracting", ports.ErrMemoryPending},
+		{"remote", "default", "ExampleAPI", "unknown", ports.MemoryCodeHealth},
+		{"other", "default", "ExampleAPI", "indexed", ports.MemoryCodeHealth},
+		{"remote", "other", "ExampleAPI", "indexed", ports.MemoryCodeHealth},
+		{"remote", "default", "changed", "indexed", ports.MemoryCodePayloadRejected},
+	} {
+		client := contracttest.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.URL.Path != "/sources/remote" || r.URL.Query().Get("space_id") != "default" {
+				t.Fatal("unexpected operation", r.Method, r.URL.Path)
+			}
+			fmt.Fprintf(w, `{"source":{"id":%q,"space_id":%q,"original_name":"arion-%x.md","sha256":"%x","lifecycle_state":%q}}`, tc.id, tc.space, sha256.Sum256([]byte("local")), sha256.Sum256([]byte(tc.text)), tc.state)
+		}))
+		if err := New(client, testResolve, bindings, "").Capture(t.Context(), target, []domain.Evidence{record}); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: %v, want %v", tc.state, err, tc.want)
 		}
 	}
 }

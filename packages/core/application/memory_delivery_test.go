@@ -175,3 +175,37 @@ func TestDeliveryMPTA08RetriesAndBatchesBothTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestAcceptedJobRemainsDueUntilConfirmed(t *testing.T) {
+	clock := &memoryTestClock{now: time.Unix(100, 0)}
+	store := &deliveryTestStore{}
+	for _, id := range []string{"first", "second"} {
+		store.rows = append(store.rows, ports.MemoryOutboxEntry{Evidence: domain.Evidence{SourceID: id, Text: "Example", CapturedAt: clock.now, SourceKind: domain.EvidenceSelection}})
+	}
+	gateway := &memoryTestGateway{limit: 1, captured: map[string]bool{}, batchErr: ports.ErrMemoryPending}
+	service := NewDeliveryService(store, gateway, clock)
+	dest := MemoryDestination{
+		Target: ports.MemoryTarget{Kind: domain.MemoryTargetNowledge, ID: "conn"},
+		Policy: domain.MemoryTargetPolicy{Endpoint: "http://localhost:3000", AllowedSources: []domain.EvidenceSourceKind{domain.EvidenceSelection}},
+	}
+	run := func(want int) {
+		t.Helper()
+		n, err := service.Deliver(t.Context(), MemoryPreferences{Enabled: true, Sources: []MemorySource{MemorySourceSelection}}, dest)
+		if n != want || err != nil {
+			t.Fatalf("delivery = %d, %v", n, err)
+		}
+	}
+	run(0)
+	state := store.rows[0].Attempt
+	if state.Delivered || state.Failure != "" || state.Failures != 0 || !state.RetryAt.After(clock.now) {
+		t.Fatalf("pending attempt = %+v", state)
+	}
+	gateway.batchErr = nil
+	run(1)
+	run(0)
+	clock.now = state.RetryAt
+	run(1)
+	if len(gateway.batches) != 3 || gateway.batches[1][0] != "second" || !store.rows[0].Attempt.Delivered {
+		t.Fatal("verification delayed unrelated delivery or failed to settle")
+	}
+}

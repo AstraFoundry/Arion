@@ -115,7 +115,8 @@ func (a *App) noteMCP() {
 	var gateway ports.MemoryGateway
 	if m.gateways != nil {
 		gateway = m.gateways
-		for id, target := range m.targets {
+		for _, id := range runtime.MemoryTargets {
+			target := m.targets[id]
 			if target != nil && target.status.Phase == runtime.MemoryConnected && target.credentials.ID != "" {
 				targets = append(targets, target.credentials.destination(id))
 			}
