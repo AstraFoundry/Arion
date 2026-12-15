@@ -4,7 +4,7 @@
     {
       "login": "stvlynn",
       "profile": "https://github.com/stvlynn",
-      "contributions": 305,
+      "contributions": 306,
       "avatar": "stvlynn.jpg",
       "avatarSHA256": "38a5190eef9618e3108215ad07bff02f4aa028f87eada8fc123c71059cc3c988"
     },
@@ -49,6 +49,13 @@
       "contributions": 8,
       "avatar": "earmer.jpg",
       "avatarSHA256": "55554b07137f3188020742da49af8167908ab83a94cdc5b4fb9c1d0686e87649"
+    },
+    {
+      "login": "cursoragent",
+      "profile": "https://github.com/cursoragent",
+      "contributions": 3,
+      "avatar": "cursoragent.png",
+      "avatarSHA256": "37bae16cb7e919e869665765bc928d2c4828ea10220a5c53b7d7230f14fe3b03"
     },
     {
       "login": "cyrus-cai",
