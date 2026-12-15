@@ -6,6 +6,8 @@ The evidence-store adapter uses a small in-repo cgo binding to the Community ama
 
 From the repository root, `node third_party/prepare-sqlcipher.mjs /path/to/sqlcipher.tar.gz` verifies a local archive and generates `third_party/sqlcipher/sqlite3.c`, its header and the upstream BSD-3-Clause notice with the upstream build tools. This needs a POSIX shell, tar, make and a C toolchain that can build SQLite's host-side generators. The cgo build uses CommonCrypto on macOS and OpenSSL on Linux. For Windows, pass the pinned LibTomCrypt archive and MinGW tool prefix as two extra arguments, for example `/path/to/libtomcrypt.tar.gz x86_64-w64-mingw32`. The preparation step builds a static archive for that compiler's architecture, so the application needs no additional crypto DLL. Desktop resource staging copies the notices for the prepared sources.
 
+Windows CI runs `bash scripts/prepare-windows-sqlcipher.sh` in Git Bash before the desktop checks and packaging. It verifies the pinned LibTomCrypt archive before compiling it with MinGW.
+
 The native adapter requires the `sqlcipher` build tag and those prepared sources. `make desktop-check`, `make desktop-dev` and `make build desktop` pass `-tags sqlcipher` and stop with an error naming `third_party/sqlcipher/sqlite3.c` when the prepared amalgamation is missing. They do not download it. From `apps/desktop`, run `go test -tags sqlcipher ./infrastructure/evidencestore -count=1` to exercise the encrypted store. The injected test keys use no system keystore. A build without the tag reports `STORE_IO` when asked to open the store.
 
 ## Go modules
