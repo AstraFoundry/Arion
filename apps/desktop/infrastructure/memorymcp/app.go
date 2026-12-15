@@ -64,7 +64,12 @@ func serveConn(ctx context.Context, conn net.Conn, caller Caller) {
 		}
 		return
 	}
-	result, err := caller.Call(ctx, call)
+	if !request.Deadline.IsZero() && request.Deadline.Before(deadline) {
+		deadline = request.Deadline
+	}
+	callCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	result, err := caller.Call(callCtx, call)
 	if err != nil {
 		if err := writeApp(conn, appResponse{ID: request.ID, Error: publicCode(err)}); err != nil {
 			return
@@ -91,7 +96,9 @@ func SocketCaller(path string) Caller { return socketCaller{path: path} }
 type socketCaller struct{ path string }
 
 func (c socketCaller) Call(ctx context.Context, call Call) (any, error) {
-	conn, err := Dial(c.path)
+	ctx, cancel := context.WithTimeout(ctx, appTimeout)
+	defer cancel()
+	conn, err := dialContext(ctx, c.path)
 	if err != nil {
 		return nil, errors.New("UNREACHABLE")
 	}
@@ -103,7 +110,7 @@ func (c socketCaller) Call(ctx context.Context, call Call) (any, error) {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, errors.New("IO_FAILED")
 	}
-	body, err := json.Marshal(appRequest{ID: json.RawMessage(`1`), Method: call.Name, Params: toolArgs{
+	body, err := json.Marshal(appRequest{Deadline: deadline, ID: json.RawMessage(`1`), Method: call.Name, Params: toolArgs{
 		Query: call.Query, AppID: call.AppID, Host: call.Host, Repository: call.Repository, Target: call.Target,
 	}})
 	if err != nil {
@@ -126,9 +133,10 @@ func (c socketCaller) Call(ctx context.Context, call Call) (any, error) {
 }
 
 type appRequest struct {
-	ID     json.RawMessage `json:"id"`
-	Method string          `json:"method"`
-	Params toolArgs        `json:"params"`
+	Deadline time.Time       `json:"deadline,omitzero"`
+	ID       json.RawMessage `json:"id"`
+	Method   string          `json:"method"`
+	Params   toolArgs        `json:"params"`
 }
 
 type appResponse struct {

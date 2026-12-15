@@ -83,6 +83,13 @@ func TestMCPRecallRedactsAndSurfacesTotalFailure(t *testing.T) {
 	}
 }
 
+type stalledGateway struct{ *memoryTestGateway }
+
+func (g stalledGateway) Health(ctx context.Context, _ ports.MemoryTarget) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
 func TestMCPRecallReturnsHealthyTargetAndCancelsStalledPeer(t *testing.T) {
 	for _, slow := range []string{"one", "two"} {
 		synctest.Test(t, func(t *testing.T) {
@@ -100,8 +107,8 @@ func TestMCPRecallReturnsHealthyTargetAndCancelsStalledPeer(t *testing.T) {
 			}}
 			targets := []MemoryDestination{{Target: ports.MemoryTarget{ID: "one"}}, {Target: ports.MemoryTarget{ID: "two"}}}
 			start := time.Now()
-			got, err := RecallEvidence(t.Context(), MemoryPreferences{Enabled: true}, gate, targets, MCPQuery{Query: "test"})
-			if err != nil || len(got) != 1 || got[0].Text != "Healthy" || time.Since(start) != mcpPeerGrace {
+			got, err := RecallEvidence(t.Context(), MemoryPreferences{Enabled: true}, stalledGateway{gate}, targets, MCPQuery{Query: "test"})
+			if err != nil || len(got) != 1 || got[0].Text != "Healthy" || time.Since(start) != mcpProbeAfter+mcpProbeBudget {
 				t.Fatalf("result %v, %v in %s", got, err, time.Since(start))
 			}
 			<-cancelled
@@ -132,6 +139,55 @@ func TestMCPRecallWaitsPastEmptyResultAndReservesSocketTime(t *testing.T) {
 		_, err = RecallEvidence(ctx, MemoryPreferences{Enabled: true}, gate, targets, MCPQuery{Query: "test", Target: "two"})
 		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 			t.Fatalf("did not reserve response time: %v, %v", err, ctx.Err())
+		}
+	})
+}
+
+func TestMCPRecallIncludesSlowHealthyPeerUnderResultLimit(t *testing.T) {
+	for _, slow := range []string{"one", "two"} {
+		synctest.Test(t, func(t *testing.T) {
+			gate := &memoryTestGateway{recall: func(ctx context.Context, target ports.MemoryTarget, _ ports.MemoryRecallRequest) ([]domain.Evidence, error) {
+				if target.ID == slow {
+					select {
+					case <-time.After(3 * time.Second):
+						return []domain.Evidence{{Text: "Exclusive"}}, nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				items := make([]domain.Evidence, MCPResultLimit+1)
+				for i := range items {
+					items[i] = domain.Evidence{Text: "Common", CapturedAt: time.Now()}
+				}
+				return items, nil
+			}}
+			targets := []MemoryDestination{{Target: ports.MemoryTarget{ID: "one"}}, {Target: ports.MemoryTarget{ID: "two"}}}
+			got, err := RecallEvidence(t.Context(), MemoryPreferences{Enabled: true}, gate, targets, MCPQuery{Query: "test"})
+			if err != nil || len(got) != MCPResultLimit || got[len(got)-1].Text != "Exclusive" {
+				t.Fatalf("missing slow peer: %v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestMCPRecallUsesShortClientBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := &memoryTestGateway{recall: func(ctx context.Context, target ports.MemoryTarget, _ ports.MemoryRecallRequest) ([]domain.Evidence, error) {
+			if target.ID == "slow" {
+				select {
+				case <-time.After(1900 * time.Millisecond):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return []domain.Evidence{{Text: target.ID}}, nil
+		}}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		targets := []MemoryDestination{{Target: ports.MemoryTarget{ID: "fast"}}, {Target: ports.MemoryTarget{ID: "slow"}}}
+		got, err := RecallEvidence(ctx, MemoryPreferences{Enabled: true}, gate, targets, MCPQuery{Query: "test"})
+		if err != nil || len(got) != 2 || gate.health != 0 {
+			t.Fatalf("short budget: %v %v, probes %d", got, err, gate.health)
 		}
 	})
 }
