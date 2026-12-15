@@ -1,6 +1,10 @@
 {
   "releases": [
     {
+      "version": "0.1.8",
+      "slides": ["memory-portal"]
+    },
+    {
       "version": "0.1.7",
       "slides": ["hidden-draft"]
     },

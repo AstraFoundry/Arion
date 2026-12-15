@@ -45,6 +45,10 @@ var scenes = map[string]scene{
 		title: copy.WhatsNewVocabularyTitle, body: copy.WhatsNewVocabularyBody, label: copy.WhatsNewVocabularyLabel,
 		cycle: termCycle, final: termFinal, draw: drawTerm,
 	},
+	"memory-portal": {
+		title: copy.WhatsNewMemoryTitle, body: copy.WhatsNewMemoryBody, label: copy.WhatsNewMemoryLabel,
+		cycle: draftCycle, final: draftFinal, draw: drawMemory,
+	},
 	"hidden-draft": {
 		title: copy.WhatsNewDraftTitle, body: copy.WhatsNewDraftBody, label: copy.WhatsNewDraftLabel,
 		cycle: draftCycle, final: draftFinal, draw: drawDraft,
@@ -555,17 +559,28 @@ func draftAt(t time.Duration) draftFrame {
 }
 
 func drawDraft(c *ui.Context, tokens theme.Tokens, messages copy.Catalog, t time.Duration, still bool) {
+	drawSwitch(c, tokens, messages, t, still, copy.ShowDraft)
+}
+
+func drawMemory(c *ui.Context, tokens theme.Tokens, messages copy.Catalog, t time.Duration, still bool) {
+	drawSwitch(c, tokens, messages, t, still, copy.MemoryEnabled)
+}
+
+func drawSwitch(c *ui.Context, tokens theme.Tokens, messages copy.Catalog, t time.Duration, still bool, label copy.Key) {
 	f := draftAt(t)
 	if still {
 		f.Lens = view(1, center)
 	}
-	phrase := messages.Text(copy.WhatsNewDraftPhrase)
+	memory := label == copy.MemoryEnabled
+	if memory {
+		f.Knob = 1 - f.Knob
+	}
 	screencast.Stage(c, Width, StageHeight, f.Lens, func() {
 		card := ui.Column(c).Absolute().Left(cardLeft).Top(cardTop).Size(cardWidth, cardHeight).Radius(theme.RadiusXL).
 			Background(tokens.Card).Border(1, tokens.CardBorder)
 		kit.Raise(card, tokens, kit.Floating).Children(func() {
 			ui.Row(c).Height(cardHeight).Padding(0, 16).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, messages.Text(copy.ShowDraft)).FontSize(theme.Body).FontWeight(500).SingleLine()
+				ui.Text(c, messages.Text(label)).FontSize(theme.Body).FontWeight(500).SingleLine()
 			})
 		})
 		track := ui.Box(c).Absolute().Left(switchLeft).Top(switchTop).Size(switchW, switchH).Radius(switchH / 2)
@@ -578,6 +593,24 @@ func drawDraft(c *ui.Context, tokens theme.Tokens, messages copy.Catalog, t time
 		knob := float32(2)
 		ui.Box(c).Absolute().Left(switchLeft+knob+f.Knob*(switchW-switchH)).Top(switchTop+knob).
 			Size(switchH-2*knob, switchH-2*knob).Radius((switchH - 2*knob) / 2).Background(tokens.OnFill)
+		if memory {
+			if f.Hidden {
+				panel := ui.Column(c).Absolute().Left(cardLeft).Top(cardTop + cardHeight + 8).Width(cardWidth).Radius(theme.RadiusXL).Background(tokens.Card)
+				panel.Children(func() {
+					for _, name := range []copy.Key{copy.MemorySourceDictation, copy.MemorySourceSelection} {
+						ui.Row(c.Key(string(name))).Height(44).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, messages.Text(name)).FontSize(theme.Body).Grow(1)
+							ui.Box(c).Size(switchW, switchH).Radius(switchH / 2).Background(off).Padding(2).Children(func() {
+								ui.Box(c).Size(16, 16).Radius(8).Background(tokens.OnFill)
+							})
+						})
+					}
+				})
+			}
+			screencast.Pointer(c, tokens, f.Cursor)
+			return
+		}
+		phrase := messages.Text(copy.WhatsNewDraftPhrase)
 		pill := kit.Pill(c.Key("pill"), tokens).Absolute().Left(pillLeft).Top(pillTop).Width(pillWidth)
 		pill.Children(func() {
 			ui.Icon(c, icons.AudioLines).FontSize(16).TextColor(tokens.Live)
