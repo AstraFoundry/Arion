@@ -60,33 +60,19 @@ func (a *App) memoryDestinations() []application.MemoryDestination {
 func (a *App) scheduleMemoryDelivery() {
 	m := a.portal
 	prefs := a.state.Preferences.Memory
-	if m.store == nil || m.delivering || m.maintaining || !prefs.Enabled || a.state.Memory.Store.Deleting {
+	if m.store == nil || m.maintaining || !prefs.Enabled || a.state.Memory.Store.Deleting {
 		return
 	}
-	destinations := a.memoryDestinations()
-	if len(destinations) == 0 {
-		return
-	}
-	m.delivering = true
 	ctx := m.processing
-	checkHealth := make(map[ports.MemoryTarget]bool)
-	for _, dest := range destinations {
-		checkHealth[dest.Target] = m.targets[string(dest.Target.Kind)].checkHealth
-	}
-	go func() {
-		defer a.post(func() {
-			m.delivering = false
-			a.refreshMemoryCounts()
-			if ctx.Err() != nil && m.ctx.Err() == nil {
-				a.scheduleMemoryDelivery()
-			}
-		})
-		for _, dest := range destinations {
-			if ctx.Err() != nil {
-				return
-			}
-			id := string(dest.Target.Kind)
-			checked := checkHealth[dest.Target]
+	for _, dest := range a.memoryDestinations() {
+		id := string(dest.Target.Kind)
+		target := m.targets[id]
+		if target.delivering || ctx.Err() != nil {
+			continue
+		}
+		target.delivering = true
+		checked := target.checkHealth
+		go func() {
 			var err error
 			if checked {
 				_, err = application.CheckMemoryDestination(ctx, m.gateways, dest)
@@ -97,8 +83,15 @@ func (a *App) scheduleMemoryDelivery() {
 			}
 			code := a.recordMemoryFailure("deliver", "", id, err)
 			a.post(func() {
-				target := m.targets[id]
-				if ctx.Err() != nil || target.credentials.ID != dest.Target.ID || target.busy {
+				target.delivering = false
+				a.refreshMemoryCounts()
+				if ctx.Err() != nil {
+					if m.ctx.Err() == nil {
+						a.scheduleMemoryDelivery()
+					}
+					return
+				}
+				if target.credentials.ID != dest.Target.ID || target.busy {
 					return
 				}
 				target.checkHealth = false
@@ -108,8 +101,8 @@ func (a *App) scheduleMemoryDelivery() {
 					a.projectMemoryTargets()
 				}
 			})
-		}
-	}()
+		}()
+	}
 }
 
 func (a *App) refreshMemoryCounts() {

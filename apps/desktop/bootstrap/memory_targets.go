@@ -37,6 +37,7 @@ type memoryTarget struct {
 	credentials memoryCredentials
 	status      runtime.MemoryTarget
 	busy        bool
+	delivering  bool
 	checkHealth bool
 	nextSources *[]runtime.MemorySource
 	disconnect  bool

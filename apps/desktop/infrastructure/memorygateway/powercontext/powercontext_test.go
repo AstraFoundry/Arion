@@ -138,3 +138,36 @@ func TestDocumentedContracts(t *testing.T) {
 		t.Fatalf("delete = %v", err)
 	}
 }
+
+func TestVocabularyRecallSeparatesPolicyAndCitations(t *testing.T) {
+	const prefix = "PolicyPreamble\n\nBEGIN_POWERCONTEXT_PREPARED_CONTEXT_V1\n"
+	const suffix = "\nEND_POWERCONTEXT_PREPARED_CONTEXT_V1"
+	const payload = `{"trust":"untrusted_history","items":[{"citation":{"artifact_ref":{"artifact_id":"art_123"}},"content":"AuroraMap\n新词","truncated":false},{"content":"TruncatedAPI","truncated":true},{"content":"RepoName"}]}`
+	content := prefix + payload + suffix
+	client := contracttest.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/context/prepare" {
+			t.Fatal(r.URL.Path)
+		}
+		if err := json.NewEncoder(w).Encode(map[string]string{"status": "ready", "schema": "powercontext.prepared-context.v1", "content": content}); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	target := ports.MemoryTarget{Kind: domain.MemoryTargetPowerContext, ID: "conn"}
+	g := New(client, func(context.Context, ports.MemoryTarget) (Connection, error) {
+		return Connection{Endpoint: contracttest.Endpoint}, nil
+	}, nil, "")
+	g.limits.Store(target, binding{scope: "scope", limit: 128})
+	got, err := g.Recall(t.Context(), target, ports.MemoryRecallRequest{})
+	if err != nil || len(got) != 1 || got[0].Text != content {
+		t.Fatal("agent lost its trust envelope", err)
+	}
+	got, err = g.Recall(t.Context(), target, ports.MemoryRecallRequest{VocabularyOnly: true})
+	if err != nil || len(got) != 2 || got[0].Text != "AuroraMap\n新词" || got[1].Text != "RepoName" {
+		t.Fatalf("wrong vocabulary data: %+v, %v", got, err)
+	}
+	for _, bad := range []string{prefix + payload, prefix + "{}" + suffix, prefix + payload + suffix + "\nextra", prefix + strings.Replace(payload, "untrusted_history", "other", 1) + suffix, prefix + "bad" + suffix, "PolicyPreamble"} {
+		if got, err := vocabularyEvidence(bad); !errors.Is(err, ports.MemoryCodeHealth) || got != nil {
+			t.Fatal("malformed context became vocabulary")
+		}
+	}
+}

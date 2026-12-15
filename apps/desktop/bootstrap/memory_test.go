@@ -178,12 +178,12 @@ func TestMemoryMPTA07AndA08ConnectConsentAndDisconnect(t *testing.T) {
 	if err != nil || strings.Contains(string(projected), saved.Key) {
 		t.Fatal("projection exposed the key")
 	}
-	pumpMemoryTest(t, a, func() bool { return !a.portal.delivering })
+	pumpMemoryTest(t, a, func() bool { return !a.portal.targets[id].delivering })
 	if len(store.due) != 0 {
 		t.Fatal("delivery checked the outbox before a source was allowed")
 	}
 	actions.SetMemoryTargetSources(id, []runtime.MemorySource{runtime.MemorySourceSelection})
-	pumpMemoryTest(t, a, func() bool { return len(store.due) != 0 && !a.portal.delivering })
+	pumpMemoryTest(t, a, func() bool { return len(store.due) != 0 && !a.portal.targets[id].delivering })
 	if query := <-store.due; !reflect.DeepEqual(query.Sources, []domain.EvidenceSourceKind{domain.EvidenceSelection}) {
 		t.Fatalf("unexpected outbound permission %v", query.Sources)
 	}
@@ -271,5 +271,36 @@ func TestMemoryMPTA02SelectionSecureAndMPTA05Delete(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("deletion results = %v", got)
+	}
+}
+
+func TestMemorySlowHealthDoesNotBlockOtherDelivery(t *testing.T) {
+	a, store, _ := newMemoryTestApp(t)
+	release := make(chan struct{})
+	defer close(release)
+	for _, id := range runtime.MemoryTargets {
+		kind := domain.MemoryOutboundTarget(id)
+		target := a.portal.targets[id]
+		target.credentials = memoryCredentials{ID: id, BaseURL: "http://localhost:3000", Sources: []runtime.MemorySource{runtime.MemorySourceSelection}}
+		target.checkHealth = true
+		gateway := memoryTestGateway{health: func(ctx context.Context, _ ports.MemoryTarget) error {
+			if kind == domain.MemoryTargetPowerContext {
+				select {
+				case <-release:
+					return ports.MemoryCodeUnreachable
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		}}
+		a.portal.gateways[kind] = gateway
+		a.portal.delivery[kind] = application.NewDeliveryService(store, gateway, memoryClock{})
+	}
+	a.scheduleMemoryDelivery()
+	a.scheduleMemoryDelivery()
+	pumpMemoryTest(t, a, func() bool { return !a.portal.targets[runtime.MemoryTargetNowledge].delivering })
+	if !a.portal.targets[runtime.MemoryTargetPowerContext].delivering || len(store.due) != 1 || (<-store.due).Target.Kind != domain.MemoryTargetNowledge {
+		t.Fatal("blocked gateway delayed or duplicated the healthy target")
 	}
 }

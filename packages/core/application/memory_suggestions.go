@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"arion.local/core/domain"
 	"arion.local/core/domain/ports"
@@ -137,24 +138,33 @@ func recallMemoryTerms(ctx context.Context, gateway ports.MemoryGateway, query M
 	}
 	ctx, cancel := context.WithDeadline(ctx, query.Recall.Deadline)
 	defer cancel()
-	var records []domain.Evidence
-	var failures []error
-	for _, destination := range query.Destinations {
+	request := query.Recall
+	request.VocabularyOnly = true
+	request.Query, _ = domain.RedactEvidence(request.Query)
+	// Give each gateway the same deadline, then merge in configuration order.
+	results := make([][]domain.Evidence, len(query.Destinations))
+	failures := make([]error, len(query.Destinations))
+	var wg sync.WaitGroup
+	for i, destination := range query.Destinations {
 		if err := ctx.Err(); err != nil {
-			failures = append(failures, err)
+			failures[i] = err
 			break
 		}
 		if err := destination.validate(); err != nil {
-			failures = append(failures, err)
+			failures[i] = err
 			continue
 		}
-		request := query.Recall
-		request.Query, _ = domain.RedactEvidence(request.Query)
-		recalled, err := gateway.Recall(ctx, destination.Target, request)
-		if err = gatewayFailure(ctx, err, ports.MemoryCodeUnreachable); err != nil {
-			failures = append(failures, err)
-			continue
-		}
+		wg.Go(func() {
+			recalled, err := gateway.Recall(ctx, destination.Target, request)
+			failures[i] = gatewayFailure(ctx, err, ports.MemoryCodeUnreachable)
+			if failures[i] == nil {
+				results[i] = recalled
+			}
+		})
+	}
+	wg.Wait()
+	var records []domain.Evidence
+	for _, recalled := range results {
 		for _, record := range recalled {
 			text, _ := domain.RedactEvidence(record.Text)
 			if strings.TrimSpace(text) != "" {

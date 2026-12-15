@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"arion.local/core/domain"
@@ -17,28 +18,31 @@ import (
 type Connection = gateway.Connection
 type Resolve = gateway.Resolve
 
-// ThreadStore persists the server thread identifier by connection and stable
-// local thread ID. An absent binding is represented by an empty ID.
-type ThreadStore interface {
+// BindingStore persists thread IDs and resumable source deliveries in the encrypted outbox.
+type BindingStore interface {
+	BeginSource(ctx context.Context, target ports.MemoryTarget, sourceID string) (remoteID string, retry, queued bool, err error)
+	SaveSource(ctx context.Context, target ports.MemoryTarget, sourceID, remoteID string, queued bool) error
 	LoadThread(context.Context, ports.MemoryTarget, string) (string, error)
 	SaveThread(context.Context, ports.MemoryTarget, string, string) error
 }
 
 type Gateway struct {
-	client  *http.Client
-	resolve Resolve
-	threads ThreadStore
-	space   string
-	gate    chan struct{}
+	client   *http.Client
+	resolve  Resolve
+	bindings BindingStore
+	space    string
+	gate     chan struct{}
+	mu       sync.Mutex
+	searches map[searchKey]*searchCall
 }
 
 var _ ports.MemoryGateway = (*Gateway)(nil)
 
-func New(client *http.Client, resolve Resolve, threads ThreadStore, spaceID string) *Gateway {
+func New(client *http.Client, resolve Resolve, bindings BindingStore, spaceID string) *Gateway {
 	if spaceID == "" {
 		spaceID = "default"
 	}
-	return &Gateway{client: client, resolve: resolve, threads: threads, space: spaceID, gate: make(chan struct{}, 1)}
+	return &Gateway{client: client, resolve: resolve, bindings: bindings, space: spaceID, gate: make(chan struct{}, 1)}
 }
 
 func (g *Gateway) Health(ctx context.Context, target ports.MemoryTarget) error {
@@ -46,15 +50,24 @@ func (g *Gateway) Health(ctx context.Context, target ports.MemoryTarget) error {
 	if err != nil {
 		return err
 	}
-	var health struct {
+	type status struct {
 		Status    string
-		Connected bool `json:"database_connected"`
-		Ready     bool `json:"services_ready"`
+		Connected *bool `json:"database_connected"`
+		Ready     *bool `json:"services_ready"`
 	}
+	var health status
 	if err := gateway.Request(ctx, g.client, conn, http.MethodGet, "/health", nil, &health, http.StatusOK, true); err != nil {
 		return err
 	}
-	if strings.TrimSpace(health.Status) == "" || !health.Connected || !health.Ready {
+	// Recent servers expose only a liveness summary on the public route.
+	// Explicit negative readiness on older servers must not be overridden.
+	if health.Status == "ok" && health.Connected == nil && health.Ready == nil {
+		health = status{}
+		if err := gateway.Request(ctx, g.client, conn, http.MethodGet, "/health/details", nil, &health, http.StatusOK, true); err != nil {
+			return err
+		}
+	}
+	if (health.Status != "healthy" && health.Status != "ok" && health.Status != "ready") || health.Connected == nil || !*health.Connected || health.Ready == nil || !*health.Ready {
 		return ports.MemoryCodeHealth
 	}
 	return nil
@@ -83,20 +96,7 @@ func (g *Gateway) Capture(ctx context.Context, target ports.MemoryTarget, record
 		if record.SourceKind == domain.EvidenceAgents {
 			return g.appendTurn(ctx, target, conn, record)
 		}
-		input := struct {
-			Name    string `json:"name"`
-			Content string `json:"content"`
-			Space   string `json:"space_id"`
-		}{record.SourceID, record.Text, g.space}
-		var result struct {
-			SourceID string `json:"source_id"`
-		}
-		if err := gateway.Request(ctx, g.client, conn, http.MethodPost, "/sources/ingest/content", input, &result, http.StatusOK, false); err != nil {
-			return err
-		}
-		if result.SourceID == "" {
-			return ports.MemoryCodeHealth
-		}
+		return g.ingest(ctx, target, conn, record)
 	}
 	return nil
 }
@@ -110,7 +110,7 @@ func (g *Gateway) appendTurn(ctx context.Context, target ports.MemoryTarget, con
 	if record.AgentRole != domain.AgentRoleUser && record.AgentRole != domain.AgentRoleAssistant {
 		return ports.MemoryCodePayloadRejected
 	}
-	if g.threads == nil {
+	if g.bindings == nil {
 		return ports.MemoryCodeHealth
 	}
 	localID := fmt.Sprintf("arion-%x", sha256.Sum256(fmt.Appendf(nil, "%q%q%q", g.space, record.AgentClient, record.AgentSession)))
@@ -144,7 +144,7 @@ func (g *Gateway) thread(ctx context.Context, target ports.MemoryTarget, conn Co
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	id, err := g.threads.LoadThread(ctx, target, localID)
+	id, err := g.bindings.LoadThread(ctx, target, localID)
 	if err != nil {
 		return "", bindingError(ctx)
 	}
@@ -168,7 +168,7 @@ func (g *Gateway) thread(ctx context.Context, target ports.MemoryTarget, conn Co
 	if strings.TrimSpace(id) == "" || id == "." || id == ".." {
 		return "", ports.MemoryCodeHealth
 	}
-	if err := g.threads.SaveThread(ctx, target, localID, id); err != nil {
+	if err := g.bindings.SaveThread(ctx, target, localID, id); err != nil {
 		return "", bindingError(ctx)
 	}
 	return id, nil
@@ -191,20 +191,24 @@ func (g *Gateway) Recall(ctx context.Context, target ports.MemoryTarget, request
 	if err != nil {
 		return nil, err
 	}
+	return g.sharedSearch(ctx, searchKey{target: target, conn: conn, query: gateway.ScopedQuery(request), vocabularyOnly: request.VocabularyOnly})
+}
+
+func (g *Gateway) search(ctx context.Context, key searchKey) ([]domain.Evidence, error) {
 	input := struct {
 		Query string `json:"query"`
 		Space string `json:"space_id"`
-	}{gateway.ScopedQuery(request), g.space}
+	}{key.query, g.space}
 	var items []struct {
 		Memory struct {
-			ID, Content string
-			CreatedAt   time.Time `json:"created_at"`
-			Metadata    struct {
+			ID, Content, Source string
+			CreatedAt           time.Time `json:"created_at"`
+			Metadata            struct {
 				SourceKind domain.EvidenceSourceKind `json:"source_kind"`
 			}
 		}
 	}
-	if err := gateway.Request(ctx, g.client, conn, http.MethodPost, "/memories/search", input, &items, http.StatusOK, false); err != nil {
+	if err := gateway.Request(ctx, g.client, key.conn, http.MethodPost, "/memories/search", input, &items, http.StatusOK, false); err != nil {
 		return nil, err
 	}
 	if items == nil {
@@ -215,6 +219,11 @@ func (g *Gateway) Recall(ctx context.Context, target ports.MemoryTarget, request
 		mem := item.Memory
 		if mem.ID == "" || mem.Content == "" {
 			return nil, ports.MemoryCodeHealth
+		}
+		// Library summaries can include translations and generated advice.
+		// Scoped local evidence already supplies the original vocabulary.
+		if key.vocabularyOnly && strings.HasPrefix(mem.Source, "library:") {
+			continue
 		}
 		result = append(result, domain.Evidence{
 			SourceID: mem.ID, Text: mem.Content, CapturedAt: mem.CreatedAt, SourceKind: mem.Metadata.SourceKind,

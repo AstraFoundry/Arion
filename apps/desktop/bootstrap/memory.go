@@ -60,7 +60,6 @@ type memoryPortal struct {
 	agentStore      *evidencestore.Store
 	agents          map[application.AgentClient]*memoryAgent
 	opening         bool
-	delivering      bool
 	deletePending   bool
 	deleteRemote    bool
 	maintaining     bool

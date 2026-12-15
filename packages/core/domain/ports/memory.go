@@ -25,9 +25,12 @@ type MemoryScope struct {
 }
 
 type MemoryRecallRequest struct {
-	Scope    MemoryScope
-	Query    string
-	Deadline time.Time
+	// VocabularyOnly requests evidence bodies without model instructions,
+	// citations or serialization. Agent-facing recall preserves trust boundaries.
+	VocabularyOnly bool
+	Scope          MemoryScope
+	Query          string
+	Deadline       time.Time
 }
 
 type MemoryGatewayCapabilities struct {

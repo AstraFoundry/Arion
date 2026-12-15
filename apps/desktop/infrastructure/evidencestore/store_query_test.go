@@ -160,3 +160,62 @@ func TestStoreWrongKeyReopen(t *testing.T) {
 		t.Fatalf("wrong key: %v", err)
 	}
 }
+
+func TestSourceReceiptFollowsOutboxLifetime(t *testing.T) {
+	ctx := t.Context()
+	target := ports.MemoryTarget{Kind: domain.MemoryTargetNowledge, ID: "test-target"}
+	for _, action := range []string{"disconnect", "purge", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			s := openStore(t, path)
+			record := fixtureEvidence("local", "Placeholder evidence", time.Now())
+			if _, err := s.Append(ctx, []domain.Evidence{record}, []ports.MemoryTarget{target}); err != nil {
+				t.Fatal(err)
+			}
+			check := func(wantID string, wantRetry, wantQueued bool) {
+				t.Helper()
+				id, retry, queued, err := s.BeginSource(ctx, target, record.SourceID)
+				if err != nil || id != wantID || retry != wantRetry || queued != wantQueued {
+					t.Fatalf("receipt = %q, retry %t, queued %t, %v", id, retry, queued, err)
+				}
+			}
+			check("", false, false)
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s = openStore(t, path)
+			check("", true, false)
+			for _, queued := range []bool{false, true, false} {
+				if err := s.SaveSource(ctx, target, record.SourceID, "remote", queued); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.SaveSource(ctx, target, record.SourceID, "other", true); err == nil {
+				t.Fatal("rebound a source receipt")
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s = openStore(t, path)
+			check("remote", true, true)
+			var err error
+			switch action {
+			case "disconnect":
+				err = s.DropTarget(ctx, target)
+			case "purge":
+				err = s.PurgeBefore(ctx, record.CapturedAt.Add(time.Hour))
+			case "delete":
+				err = s.DeleteAll(ctx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SaveSource(ctx, target, record.SourceID, "remote", true); err == nil {
+				t.Fatal("updated a deleted receipt")
+			}
+			if _, _, _, err := s.BeginSource(ctx, target, record.SourceID); err == nil {
+				t.Fatal("created receipt without an outbox entry")
+			}
+		})
+	}
+}

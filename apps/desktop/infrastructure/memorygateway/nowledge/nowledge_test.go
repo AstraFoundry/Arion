@@ -2,10 +2,12 @@ package nowledge
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,15 +33,30 @@ func (s fixtureThreads) SaveThread(_ context.Context, target ports.MemoryTarget,
 	return nil
 }
 
+func (s fixtureThreads) BeginSource(_ context.Context, t ports.MemoryTarget, id string) (string, bool, bool, error) {
+	k := threadKey{t, id}
+	remote, retry := s[k]
+	s[k] = remote
+	return remote, retry, s[threadKey{t, "queued-" + id}] != "", nil
+}
+
+func (s fixtureThreads) SaveSource(_ context.Context, t ports.MemoryTarget, id, remote string, queued bool) error {
+	s[threadKey{t, id}] = remote
+	if queued {
+		s[threadKey{t, "queued-" + id}] = remote
+	}
+	return nil
+}
+
 func TestDocumentedContracts(t *testing.T) {
-	var creates, appends, ingests atomic.Int32
+	var creates, appends, ingests, extracts atomic.Int32
 	client := contracttest.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != "Bearer placeholder-key" {
 			t.Error("missing gateway authorization")
 		}
 		var body map[string]any
-		if r.Method == http.MethodPost && json.NewDecoder(r.Body).Decode(&body) != nil {
+		if r.Method == http.MethodPost && !strings.HasSuffix(r.URL.Path, "/extract") && json.NewDecoder(r.Body).Decode(&body) != nil {
 			t.Error("invalid JSON request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -48,11 +65,18 @@ func TestDocumentedContracts(t *testing.T) {
 		case "GET /health":
 			fmt.Fprint(w, `{"status":"healthy","version":"fixture","database_connected":true,"services_ready":true}`)
 		case "POST /sources/ingest/content":
-			if body["name"] != "placeholder-source" || body["content"] != "Placeholder evidence" || body["space_id"] != "test-space" {
+			if body["name"] != fmt.Sprintf("arion-%x.md", sha256.Sum256([]byte("placeholder-source"))) || body["content"] != "Placeholder evidence" || body["space_id"] != "test-space" {
 				t.Error("invalid evidence ingestion")
 			}
-			duplicate := ingests.Add(1) > 1
-			fmt.Fprintf(w, `{"source_id":"server-source","original_name":"placeholder-source","is_duplicate":%t}`, duplicate)
+			ingests.Add(1)
+			fmt.Fprintf(w, `{"source_id":"server-source","original_name":%q,"is_duplicate":false}`, body["name"])
+		case "POST /sources/server-source/extract":
+			if r.URL.Query().Get("space_id") != "test-space" {
+				t.Error("lost space")
+			}
+			extracts.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+			fmt.Fprint(w, `{"status":"queued","source_id":"server-source"}`)
 		case "POST /threads":
 			creates.Add(1)
 			messages, ok := body["messages"].([]any)
@@ -109,7 +133,7 @@ func TestDocumentedContracts(t *testing.T) {
 		}
 		gateway = New(client, resolve, bindings, "test-space")
 	}
-	if creates.Load() != 1 || appends.Load() != 2 || ingests.Load() != 2 {
+	if creates.Load() != 1 || appends.Load() != 2 || ingests.Load() != 1 || extracts.Load() != 1 {
 		t.Fatal("source replay or thread binding did not round trip")
 	}
 	results, err := gateway.Recall(ctx, target, ports.MemoryRecallRequest{Query: "Placeholder query", Scope: ports.MemoryScope{AppID: "example.app"}})
@@ -123,5 +147,116 @@ func TestDocumentedContracts(t *testing.T) {
 	}
 	if err := gateway.Delete(ctx, target); !errors.Is(err, ports.MemoryCodeUnsupported) {
 		t.Fatalf("delete = %v", err)
+	}
+}
+
+func testResolve(context.Context, ports.MemoryTarget) (Connection, error) {
+	return Connection{Endpoint: contracttest.Endpoint, Token: "placeholder-key"}, nil
+}
+
+func TestSummaryNeedsAuthenticatedReadiness(t *testing.T) {
+	target := ports.MemoryTarget{Kind: domain.MemoryTargetNowledge, ID: "target"}
+	for _, tc := range []struct {
+		summary, details string
+		status           int
+		want             error
+	}{
+		{`{"status":"ok"}`, `{"status":"ok","database_connected":true,"services_ready":true}`, 200, nil},
+		{`{"status":"ok"}`, `{"status":"ok","database_connected":false,"services_ready":true}`, 200, ports.MemoryCodeHealth},
+		{`{"status":"ok"}`, `{}`, 401, ports.MemoryCodeRejected},
+		{`{"status":"ok","database_connected":true,"services_ready":false}`, "", 0, ports.MemoryCodeHealth},
+		{`{"status":"error","database_connected":true,"services_ready":true}`, "", 0, ports.MemoryCodeHealth},
+	} {
+		client := contracttest.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/health" {
+				fmt.Fprint(w, tc.summary)
+				return
+			}
+			if tc.status == 0 || r.URL.Path != "/health/details" || r.Header.Get("Authorization") != "Bearer placeholder-key" {
+				t.Fatal("unexpected health request")
+			}
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.details)
+		}))
+		if err := New(client, testResolve, nil, "").Health(t.Context(), target); !errors.Is(err, tc.want) {
+			t.Errorf("health = %v, want %v", err, tc.want)
+		}
+	}
+}
+
+func TestSourceResumesAmbiguousIngestAndFailedExtraction(t *testing.T) {
+	target := ports.MemoryTarget{Kind: domain.MemoryTargetNowledge, ID: "target"}
+	record := domain.Evidence{SourceKind: domain.EvidenceDictation, SourceID: "local", Text: "AuroraMap", CapturedAt: time.Unix(1, 0)}
+	bindings := fixtureThreads{}
+	var ingests, pages, extracts int
+	var name string
+	client := contracttest.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sources/ingest/content":
+			ingests++
+			var body struct{ Name string }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			name = body.Name
+			w.WriteHeader(http.StatusBadGateway)
+		case "/sources":
+			pages++
+			if r.URL.Query().Get("space_id") != "default" {
+				t.Fatal("missing space")
+			}
+			if r.URL.Query().Get("offset") == "0" {
+				fmt.Fprint(w, `{"total":2,"sources":[{"space_id":"default","id":"other","original_name":"other.md"}]}`)
+				return
+			}
+			fmt.Fprintf(w, `{"total":2,"sources":[{"space_id":"default","id":"remote","original_name":%q,"sha256":"%x"}]}`, name, sha256.Sum256([]byte(record.Text)))
+		case "/sources/remote/extract":
+			extracts++
+			if extracts == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			fmt.Fprint(w, `{"status":"already_queued","source_id":"remote"}`)
+		default:
+			t.Fatal(r.URL.Path)
+		}
+	}))
+	for i, want := range []error{ports.MemoryCodeUnreachable, ports.MemoryCodeUnreachable, nil, nil} {
+		err := New(client, testResolve, bindings, "").Capture(t.Context(), target, []domain.Evidence{record})
+		if !errors.Is(err, want) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if ingests != 1 || pages != 2 || extracts != 2 {
+		t.Fatalf("ingests=%d pages=%d extracts=%d", ingests, pages, extracts)
+	}
+}
+
+func TestAmbiguousSourceNeverResendsOnUnverifiedLibraryPage(t *testing.T) {
+	target := ports.MemoryTarget{Kind: domain.MemoryTargetNowledge, ID: "target"}
+	record := domain.Evidence{SourceKind: domain.EvidenceDictation, SourceID: "local", Text: "ExampleAPI", CapturedAt: time.Unix(1, 0)}
+	name := fmt.Sprintf("arion-%x.md", sha256.Sum256([]byte(record.SourceID)))
+	for _, tc := range []struct {
+		body string
+		want error
+	}{
+		{`{"total":1,"sources":[]}`, ports.MemoryCodeHealth},
+		{`{"sources":[]}`, ports.MemoryCodeHealth},
+		{`{"total":0,"sources":null}`, ports.MemoryCodeHealth},
+		{`{"total":1,"sources":[{"id":"other","space_id":"unrelated","original_name":"other.md"}]}`, ports.MemoryCodeHealth},
+		{fmt.Sprintf(`{"total":1,"sources":[{"id":"existing","space_id":"default","original_name":%q,"sha256":"%x"}]}`, name, sha256.Sum256([]byte("different"))), ports.MemoryCodePayloadRejected},
+	} {
+		client := contracttest.Client(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/sources" {
+				t.Fatal("unexpected write after ambiguous upload")
+			}
+			fmt.Fprint(w, tc.body)
+		}))
+		bindings := fixtureThreads{threadKey{target, record.SourceID}: ""}
+		err := New(client, testResolve, bindings, "").Capture(t.Context(), target, []domain.Evidence{record})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("reconciliation = %v, want %v", err, tc.want)
+		}
 	}
 }

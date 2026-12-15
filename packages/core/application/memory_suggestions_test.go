@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"arion.local/core/domain"
@@ -55,7 +56,7 @@ func TestSuggestionsMPTA09EvidenceRecallApprovalAndDismissal(t *testing.T) {
 	}}
 	deadline := time.Now().Add(time.Minute)
 	gateway := &memoryTestGateway{recall: func(ctx context.Context, target ports.MemoryTarget, request ports.MemoryRecallRequest) ([]domain.Evidence, error) {
-		if actual, ok := ctx.Deadline(); !ok || !actual.Equal(deadline) || request.Scope != scope || request.Query != "repo" || target.ID != "conn" {
+		if actual, ok := ctx.Deadline(); !ok || !actual.Equal(deadline) || request.Scope != scope || !request.VocabularyOnly || request.Query != "repo" || target.ID != "conn" {
 			t.Fatal("recall lost its deadline, scope, query or target")
 		}
 		return []domain.Evidence{{SourceKind: domain.EvidenceSelection, SourceID: "three", CapturedAt: secondDay, Text: "ArionCore"}}, nil
@@ -134,4 +135,24 @@ func TestSuggestionsMPTA06MPTA09NormalizationAndFallback(t *testing.T) {
 	if !errors.Is(err, inferenceErr) || len(got) != 1 || got[0].Term != "FallbackAPI" {
 		t.Fatalf("unexpected deterministic fallback %v, %v", got, err)
 	}
+}
+
+func TestRecallTermsRetainsHealthyTargetOnTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gateway := &memoryTestGateway{recall: func(ctx context.Context, target ports.MemoryTarget, _ ports.MemoryRecallRequest) ([]domain.Evidence, error) {
+			if target.Kind == domain.MemoryTargetPowerContext {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return []domain.Evidence{{Text: "ExampleAPI"}}, nil
+		}}
+		query := MemoryTermQuery{Recall: ports.MemoryRecallRequest{Deadline: time.Now().Add(time.Second)}}
+		for _, kind := range []domain.MemoryOutboundTarget{domain.MemoryTargetPowerContext, domain.MemoryTargetNowledge} {
+			query.Destinations = append(query.Destinations, MemoryDestination{Target: ports.MemoryTarget{Kind: kind, ID: string(kind)}, Policy: domain.MemoryTargetPolicy{Endpoint: "http://localhost:3000"}})
+		}
+		records, err := recallMemoryTerms(t.Context(), gateway, query)
+		if !errors.Is(err, context.DeadlineExceeded) || len(records) != 1 || records[0].Text != "ExampleAPI" {
+			t.Fatalf("partial recall = %v, %v", records, err)
+		}
+	})
 }

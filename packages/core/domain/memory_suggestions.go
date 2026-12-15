@@ -65,7 +65,7 @@ func SuggestNormalizedMemoryTerms(records []Evidence, approved, suppressed []str
 			if proposal, ok := spellings[record.SourceKind][term]; ok {
 				redacted, _ := RedactEvidence(proposal)
 				if canonical, err := NormalizeHotword(proposal); err == nil &&
-					redacted == proposal && !memoryTermMarkers.MatchString(proposal) {
+					redacted == proposal && !memoryTermMarkers.MatchString(proposal) && sameSpelling(term, canonical) {
 					term = canonical
 				}
 			}
@@ -137,4 +137,19 @@ func memoryTermCandidates(text string) map[string]bool {
 		}
 	}
 	return candidates
+}
+
+// Let normalization combine casing and word separators, but never invent
+// letters, change a version number or rewrite a name into a different word.
+func sameSpelling(term, proposal string) bool {
+	fold := func(value string) string {
+		return strings.Map(func(r rune) rune {
+			switch r {
+			case ' ', '-', '_':
+				return -1
+			}
+			return r
+		}, value)
+	}
+	return strings.EqualFold(fold(term), fold(proposal))
 }

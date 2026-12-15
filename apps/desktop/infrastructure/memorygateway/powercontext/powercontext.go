@@ -3,6 +3,7 @@ package powercontext
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -232,11 +233,48 @@ func (g *Gateway) Recall(ctx context.Context, target ports.MemoryTarget, request
 	case "empty":
 		return nil, nil
 	case "ready":
+		if request.VocabularyOnly {
+			return vocabularyEvidence(response.Content)
+		}
 		if response.Content != "" {
 			return []domain.Evidence{{Text: response.Content}}, nil
 		}
 	}
 	return nil, ports.MemoryCodeHealth
+}
+
+// PowerContext wraps untrusted history in a policy preamble followed by
+// one JSON line. Match whole lines so marker text inside a memory is data.
+// Keep the original prepared value intact for agent-facing recall.
+func vocabularyEvidence(content string) ([]domain.Evidence, error) {
+	const begin = "BEGIN_POWERCONTEXT_PREPARED_CONTEXT_V1\n"
+	const end = "\nEND_POWERCONTEXT_PREPARED_CONTEXT_V1"
+	_, body, found := strings.Cut("\n"+content, "\n"+begin)
+	line, closed := strings.CutSuffix(strings.TrimSpace(body), end)
+	if !found || !closed || strings.ContainsAny(line, "\r\n") {
+		return nil, ports.MemoryCodeHealth
+	}
+	var envelope struct {
+		Trust string
+		Items []struct {
+			Content   string
+			Truncated bool
+		}
+	}
+	if json.Unmarshal([]byte(line), &envelope) != nil || envelope.Trust != "untrusted_history" || len(envelope.Items) == 0 {
+		return nil, ports.MemoryCodeHealth
+	}
+	var records []domain.Evidence
+	for _, item := range envelope.Items {
+		if strings.TrimSpace(item.Content) == "" {
+			return nil, ports.MemoryCodeHealth
+		}
+		// A truncated identifier must never become a recognition hint.
+		if !item.Truncated {
+			records = append(records, domain.Evidence{Text: item.Content})
+		}
+	}
+	return records, nil
 }
 
 func (g *Gateway) Delete(ctx context.Context, target ports.MemoryTarget) error {

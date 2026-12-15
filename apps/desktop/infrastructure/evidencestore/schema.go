@@ -85,6 +85,14 @@ func (s *Store) initialize(ctx context.Context, existing bool) error {
 		if err := execute(ctx, db, "CREATE TABLE IF NOT EXISTS agent_cursors (id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL) WITHOUT ROWID"); err != nil {
 			return err
 		}
+		if err := execute(ctx, db, `CREATE TABLE IF NOT EXISTS nowledge_sources (
+			kind TEXT NOT NULL, target_id TEXT NOT NULL, source_id TEXT NOT NULL,
+			remote_id TEXT NOT NULL DEFAULT '', queued INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY(kind, target_id, source_id),
+			FOREIGN KEY(kind, target_id, source_id) REFERENCES outbox(kind, target_id, source_id)
+			ON DELETE CASCADE) WITHOUT ROWID`); err != nil {
+			return err
+		}
 		return execute(ctx, db, "CREATE TABLE IF NOT EXISTS agent_activations (client TEXT PRIMARY KEY NOT NULL, since TEXT NOT NULL) WITHOUT ROWID")
 	}); err != nil {
 		return err

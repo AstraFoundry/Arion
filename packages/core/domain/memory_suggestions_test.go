@@ -68,3 +68,14 @@ func TestSuggestMemoryTermsRankingAndLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryNormalizationPreservesNamesAndVersions(t *testing.T) {
+	var records []Evidence
+	for i := range 3 {
+		records = append(records, Evidence{SourceKind: EvidenceDictation, SourceID: fmt.Sprint(i), CapturedAt: time.Unix(int64(i)*86400, 0), Text: "Nowledge ToolV2 Arion-CORE"})
+	}
+	got := SuggestNormalizedMemoryTerms(records, nil, nil, map[EvidenceSourceKind]map[string]string{EvidenceDictation: {"Nowledge": "Knowledge", "ToolV2": "ToolV3", "Arion-CORE": "ArionCore"}})
+	if len(got) != 3 || got[0].Term != "ArionCore" || got[1].Term != "Nowledge" || got[2].Term != "ToolV2" {
+		t.Fatalf("unsafe spelling merge: %v", got)
+	}
+}
