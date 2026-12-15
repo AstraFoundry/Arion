@@ -42,6 +42,10 @@ type Dependencies struct {
 	// learns nothing (ADR 014).
 	Edits *EditTracker
 	NewID func() string
+	// PortalInference is optional. A recording preempts its background tasks.
+	PortalInference *PortalInferenceRouter
+	// OnCommit observes a confirmed field insertion. It must return promptly.
+	OnCommit func(contracts.TargetSnapshot, string)
 }
 
 // Options configure one coordinator. Policy is read when a session finalizes,
@@ -94,12 +98,13 @@ type Coordinator struct {
 }
 
 type run struct {
-	session  *domain.Session
-	identity contracts.Identity
-	ctx      context.Context
-	cancel   context.CancelFunc
-	started  time.Time
-	sequence atomic.Uint64
+	session      *domain.Session
+	identity     contracts.Identity
+	ctx          context.Context
+	cancel       context.CancelFunc
+	resumePortal func()
+	started      time.Time
+	sequence     atomic.Uint64
 
 	frames    chan contracts.Frame
 	overflow  atomic.Bool
@@ -289,6 +294,13 @@ func (c *Coordinator) start(target domain.TranslationLanguage, requestedMode dom
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{session: session, identity: contracts.Identity{SessionID: session.ID(), Generation: session.Generation()},
 		ctx: ctx, cancel: cancel, started: time.Now(), frames: make(chan contracts.Frame, c.opts.QueueFrames), pumpDone: make(chan struct{})}
+	if c.deps.PortalInference != nil {
+		r.resumePortal = c.deps.PortalInference.BeginDictation()
+		r.cancel = func() {
+			cancel()
+			r.resumePortal()
+		}
+	}
 	r.live = c.newLive(target)
 	_ = session.Advance(domain.Preparing)
 	c.current = r
@@ -471,6 +483,9 @@ func (r *run) stopAudio() {
 // pump is the only goroutine that touches the recognizer after capture
 // starts, so native resources are never freed while decoding.
 func (c *Coordinator) pump(r *run) {
+	if r.resumePortal != nil {
+		defer r.resumePortal()
+	}
 	defer close(r.pumpDone)
 	maxSamples := 0
 	for frame := range r.frames {
@@ -800,6 +815,9 @@ func (c *Coordinator) commit(r *run, revision uint64, text string) {
 		event = contracts.Event{Envelope: contracts.Envelope{Kind: contracts.CommitResultReady, Revision: revision}, State: domain.Failed, Outcome: contracts.NotApplied, Error: code, Text: text}
 	}
 	c.mu.Unlock()
+	if result.Outcome == contracts.Applied && c.deps.OnCommit != nil {
+		c.deps.OnCommit(r.target, text)
+	}
 	if result.Outcome == contracts.NotApplied {
 		c.releaseComposition(r)
 	}

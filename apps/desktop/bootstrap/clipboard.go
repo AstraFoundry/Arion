@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"arion.local/core/application"
+	"arion.local/core/contracts"
 	"arion.local/core/domain"
 	"arion.local/desktop/infrastructure/clipboardhistory"
 	"arion.local/desktop/infrastructure/clipboardos"
@@ -144,6 +146,9 @@ func (a *App) registerClipboardShortcut() {
 	key, ok := application.ClipboardShortcutKey(runtime.GOOS, p.Clipboard.Shortcut)
 	a.state.Clipboard.ShortcutFailed = true
 	if !ok || application.HoldKeysConflict(key, p.HoldKey) || application.HoldKeysConflict(key, p.SecondHoldKey) || application.HoldKeysConflict(key, p.TranslateKey) {
+		return
+	}
+	if capture, captureOK := application.ClipboardShortcutKey(runtime.GOOS, p.Memory.CaptureShortcut); captureOK && application.HoldKeysConflict(key, capture) {
 		return
 	}
 	accelerator := clipboardAccelerator(key)
@@ -296,6 +301,15 @@ func (a *App) pollClipboard() {
 	}
 	limits := a.state.Preferences.Clipboard.Limits
 	filesGeneration := cc.filesGeneration.Load()
+	at := time.Now()
+	var epoch uint64
+	var owner int
+	portalOn := a.portal != nil && a.targets != nil && payload.Kind == domain.ClipText &&
+		a.state.Preferences.Memory.SourceOn(application.MemorySourceClipboard)
+	if portalOn {
+		epoch = a.portal.clipboardEpoch
+		owner = a.targets.FocusOwner()
+	}
 	a.clipboardWork(func() ([]domain.Clip, error) {
 		if payload.Kind == domain.ClipFiles && (cc.filesGeneration.Load() != filesGeneration || !a.preferences().Clipboard.FilesEnabled) {
 			return nil, transfer.ErrFormat
@@ -313,7 +327,29 @@ func (a *App) pollClipboard() {
 				return nil, err
 			}
 		}
-		return cc.service.Capture(payload, limits, time.Now())
+		items, err := cc.service.Capture(payload, limits, at)
+		if err == nil && portalOn && owner != os.Getpid() {
+			var target contracts.TargetSnapshot
+			var sourceErr error
+			switch reader := a.targets.(type) {
+			case interface {
+				MemoryClipboardTarget(uint64) (contracts.TargetSnapshot, error)
+			}:
+				target, sourceErr = reader.MemoryClipboardTarget(rev)
+			default:
+				if owner > 0 && a.targets.FocusOwner() == owner && clipboardos.Sequence() == rev {
+					target, sourceErr = a.targets.Peek(context.Background(), owner)
+				} else {
+					sourceErr = memoryFailure(arion.MemoryCodeUnreadable)
+				}
+			}
+			if sourceErr == nil {
+				a.post(func() { a.memoryClipboardRecorded(payload, at, target, target.Application != "", epoch) })
+			} else {
+				a.recordMemoryFailure("capture", arion.MemorySourceClipboard, "", sourceErr)
+			}
+		}
+		return items, err
 	}, copy.ClipboardSaveFailed)
 }
 

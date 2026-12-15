@@ -22,17 +22,20 @@ const (
 	secondDictation
 	translation
 	clipboard
+	memoryCapture
 )
 
-var roles = []role{dictation, secondDictation, translation, clipboard}
+var roles = []role{dictation, secondDictation, translation, clipboard, memoryCapture}
 
 // owners name native recording ownership.
-var owners = map[role]string{dictation: "dictation", secondDictation: "second-dictation", translation: "translation", clipboard: "clipboard"}
+var owners = map[role]string{dictation: "dictation", secondDictation: "second-dictation", translation: "translation", clipboard: "clipboard",
+	memoryCapture: runtime.MemoryShortcutOwner}
 
 // usedBy is the refusal for a key that role already holds.
 var usedBy = map[role]copy.Key{
 	dictation: copy.TranslateKeyConflict, secondDictation: copy.TranslateKeyConflict,
 	translation: copy.HoldKeyConflict, clipboard: copy.ClipboardKeyConflict,
+	memoryCapture: copy.MemoryKeyConflict,
 }
 
 // assignment is the key role holds now; an unassigned role holds none.
@@ -44,6 +47,9 @@ func assignment(prefs runtime.Preferences, r role) runtime.HoldKey {
 		return prefs.SecondHoldKey
 	case translation:
 		return prefs.TranslateKey
+	case memoryCapture:
+		key, _ := runtime.ClipboardShortcutKey(platform.GOOS, prefs.Memory.CaptureShortcut)
+		return key
 	}
 	key, _ := runtime.ClipboardShortcutKey(platform.GOOS, prefs.Clipboard.Shortcut)
 	return key
@@ -74,6 +80,12 @@ func TranslateSetting(c *ui.Context, store runtime.Store, state *PickerState) {
 // PolishShortcut is the dictation shortcut labeled as polish, for onboarding.
 func PolishShortcut(c *ui.Context, store runtime.Store, state *PickerState) {
 	pickerFor(c, store, state, nil, dictation, true, copy.PolishLabel, copy.HoldKeyDetail)
+}
+
+// MemoryCaptureSetting records the screen-text capture shortcut (MPT-05),
+// a chord like the clipboard's.
+func MemoryCaptureSetting(c *ui.Context, store runtime.Store, state *PickerState) {
+	pickerFor(c, store, state, nil, memoryCapture, true, "", "")
 }
 
 // ClipboardSetting uses the native recorder shared with dictation and translation.
@@ -108,10 +120,15 @@ func field(c *ui.Context, store runtime.Store, state *PickerState, r role, end b
 	case clipboard:
 		edit = copy.ClipboardShortcutEdit
 		set = func(key runtime.HoldKey) { store.Actions.SetClipboardShortcut(string(key)) }
+	case memoryCapture:
+		edit = copy.MemoryCaptureShortcutEdit
+		set = func(key runtime.HoldKey) {
+			store.Actions.UpdatePreferences(func(p *runtime.Preferences) { p.Memory.CaptureShortcut = string(key) })
+		}
 	}
 	prefs := store.State.Preferences
 	validate := func(key runtime.HoldKey) copy.Key {
-		if r == clipboard {
+		if r == clipboard || r == memoryCapture {
 			if _, ok := runtime.ClipboardShortcutKey(platform.GOOS, string(key)); !ok {
 				return copy.ClipboardShortcutNeedsChord
 			}
@@ -166,7 +183,7 @@ func dictationKeys(c *ui.Context, store runtime.Store, title, tip string, state,
 
 func pickerFor(c *ui.Context, store runtime.Store, state, extra *PickerState, r role, setting bool, title, detail copy.Key) {
 	messages, tokens := store.Copy(), theme.Resolve(c.Theme().Dark)
-	label, rowDetail := map[role]copy.Key{dictation: copy.HoldKeyLabel, translation: copy.TranslateKeyLabel, clipboard: copy.ClipboardShortcut}[r],
+	label, rowDetail := map[role]copy.Key{dictation: copy.HoldKeyLabel, translation: copy.TranslateKeyLabel, clipboard: copy.ClipboardShortcut, memoryCapture: copy.MemoryCaptureShortcut}[r],
 		map[role]copy.Key{dictation: copy.HoldKeyDetail, translation: copy.TranslateKeyDetail, clipboard: copy.ClipboardShortcutHint}[r]
 	if title != "" {
 		label, rowDetail = title, detail

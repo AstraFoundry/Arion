@@ -133,7 +133,7 @@ Settings stay on their section; a model's own details and choices take a page, o
 
 ## Icons
 
-Interface glyphs are Lucide (`ui/shared/icons`). Cloud polishing providers are shown by their marks from [LobeHub Icons](https://icons.lobehub.com) (`@lobehub/icons-static-svg`, MIT, `svg/LICENSE-lobehub`), drawn by `features/cloud.Mark`: monochrome marks in `Text` ink with `ui.Icon`, the Gemini and DeepSeek marks in their own colors with `ui.Image`. ChatGPT uses the OpenAI mark. Marks stand alone at 16–32 DIP, never inside a tinted tile.
+Interface glyphs are Lucide (`ui/shared/icons`). Cloud polishing providers are shown by their marks from [LobeHub Icons](https://icons.lobehub.com) (`@lobehub/icons-static-svg`, MIT, `svg/LICENSE-lobehub`), drawn by `features/cloud.Mark`: monochrome marks in `Text` ink with `ui.Icon`, the Gemini and DeepSeek marks in their own colors with `ui.Image`. ChatGPT uses the OpenAI mark. Marks stand alone at 16–32 DIP, never inside a tinted tile. Memory gateways (PowerContext, Nowledge Mem) have no LobeHub mark; they are shown by their own app icons as bitmaps (`ui/shared/assets`, sources in its README), drawn by `features/memory.Mark` in their own colors. Settings › Memory follows the cloud model's pattern: one summary row on the section, a list page, then a page per gateway.
 
 ## Overview
 

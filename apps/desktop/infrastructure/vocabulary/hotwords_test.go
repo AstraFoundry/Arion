@@ -85,3 +85,25 @@ func TestLegacyLearnedHotwordSurvivesApproval(t *testing.T) {
 		t.Fatalf("promotion lost eligibility %v", got)
 	}
 }
+
+func TestMemoryMPTA09HotwordProvenanceSurvivesLearningAndRestart(t *testing.T) {
+	store, path := openTemp(t)
+	want, err := store.AddHotwordWithProvenance("ArionCore", "memory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Learn([]domain.Replacement{{From: "example wrong", To: "Example Right"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Open(path, bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := mustList(t, restarted)
+	for _, entry := range entries {
+		if entry.ID == want.ID && entry.Provenance == "memory" && entry.Origin == string(domain.OriginUser) && entry.Hotword {
+			return
+		}
+	}
+	t.Fatal("accepted suggestion lost its provenance or explicit hotword status")
+}

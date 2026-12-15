@@ -22,6 +22,7 @@ type Entry struct {
 	CloudModels     *CloudModelsDiagnostic     `json:"cloudModels,omitempty"`
 	ClipboardTarget *ClipboardTargetDiagnostic `json:"clipboardTarget,omitempty"`
 	InputMethod     *InputMethodDiagnostic     `json:"inputMethod,omitempty"`
+	Memory          *MemoryDiagnostic          `json:"memory,omitempty"`
 	QueueDepth      int                        `json:"queueDepth,omitempty"`
 	QueueOverflow   bool                       `json:"queueOverflow,omitempty"`
 	Run             string                     `json:"run,omitempty"`
@@ -51,11 +52,61 @@ var diagnosticCatalog = sync.OnceValues(models.Load)
 
 var errInvalidEntry = errors.New("invalid diagnostic entry")
 
+// MemoryDiagnostic records portal failures without evidence or credentials.
+type MemoryDiagnostic struct {
+	Operation string `json:"operation"`
+	Source    string `json:"source,omitempty"`
+	Target    string `json:"target,omitempty"`
+	Failure   string `json:"failure"`
+}
+
+func (d MemoryDiagnostic) valid() bool {
+	switch d.Operation {
+	case "endpoint":
+		if d.Source != "endpoint" || d.Target != "" {
+			return false
+		}
+		switch d.Failure {
+		case "", "PORT", "FORBIDDEN", "UNAUTHORIZED", "NOT_IMPLEMENTED", "NOT_FOUND", "BAD_REQUEST", "MODEL_MISSING", "IO_FAILED", "OFF", "CANCELLED", "TIMEOUT", "SECURE_STORE", "STORE_KEY":
+			return true
+		}
+		return false
+	case "mcp":
+		if d.Source != "" || d.Target != "" {
+			return false
+		}
+		switch d.Failure {
+		case "PORT", "IO_FAILED", "OFF":
+			return true
+		}
+		return false
+	case "store", "capture", "agents", "connect", "disconnect", "sources", "retry", "deliver", "delete", "suggest", "accept", "dismiss", "inference":
+	default:
+		return false
+	}
+	switch d.Source {
+	case "", "dictation", "selection", "clipboard", "agents", "screen":
+	default:
+		return false
+	}
+	switch d.Target {
+	case "", "powercontext", "nowledge":
+	default:
+		return false
+	}
+	switch d.Failure {
+	case "ADDRESS", "UNREACHABLE", "REJECTED", "PAYLOAD_REJECTED", "HEALTH", "REMOTE_UNCONFIRMED", "SECURE_STORE", "STORE_KEY", "STORE_CORRUPT", "STORE_IO", "PARSE_FAILED", "UNREADABLE", "PERMISSION", "SECURE_INPUT", "EXCLUDED", "NO_WINDOW", "OCR", "NO_TEXT", "OFF", "INVALID_TERM", "UNSUPPORTED", "CANCELLED", "TIMEOUT", "MODEL_MISSING", "IO_FAILED":
+		return true
+	}
+	return false
+}
+
 func (e Entry) valid() bool {
 	if e.NoInput && (e.Event != "commit_result" || e.Outcome != string(contracts.Copied) || e.Code != "") {
 		return false
 	}
 	switch e.Event {
+	case "memory_failed", "memory_endpoint":
 	case "cloud_models_failed":
 	case "clipboard_target":
 	case "keyboard_ranking_trace", "keyboard_ranking", "keyboard_ranking_configuration", "app_started", "app_stopped", "preferences_repaired", "preferences_save", "usage_load", "usage_save", "vocabulary_key", "vocabulary_load", "vocabulary_save", "vocabulary_recall", "edit_learning", "e2e_listen", "ime_listen", "ime_native", "ime_source_state", "ime_setup_started", "ime_setup_completed", "ime_setup_cancelled", "ime_setup_failed", "ime_install_started", "ime_install_failed", "ime_install_pending", "ime_install_completed", "ime_settings_open", "ime_remove", "consent_guide", "hold_register", "permissions_changed", "devices_list", "model_status", "rewrite_status", "model_activate", "update_check", "update_install", "update_state", "update_notification", "product_notification", "export_started", "export_completed", "export_failed", "export_cancelled", "events_dropped", "session_state", "session_error", "correction_ready", "commit_result", "first_draft", "target_capture", "recognizer_create", "audio_start", "audio_device_wait", "audio_context_init", "audio_device_select", "audio_device_init", "audio_device_reuse", "audio_device_start", "audio_stop", "recognizer_finish", "acoustic_finalize", "context_read", "rewrite_final", "target_commit", "segment_queue", "rewrite_validation", "dictation_toggle", "dictation_cancel", "power_suspend", "screen_locked", "hold_start", "hold_stop", "hold_cancel", "selection_watch":
@@ -63,6 +114,12 @@ func (e Entry) valid() bool {
 		return false
 	}
 	if (e.Event == "cloud_models_failed") != (e.CloudModels != nil) || (e.CloudModels != nil && !e.CloudModels.valid()) {
+		return false
+	}
+	if (e.Event == "memory_failed" || e.Event == "memory_endpoint") != (e.Memory != nil) || (e.Memory != nil && !e.Memory.valid()) {
+		return false
+	}
+	if e.Event == "memory_endpoint" && e.Memory.Operation != "endpoint" {
 		return false
 	}
 	if (e.Event == "ime_native") != (e.InputMethod != nil) || (e.InputMethod != nil && !e.InputMethod.valid()) {

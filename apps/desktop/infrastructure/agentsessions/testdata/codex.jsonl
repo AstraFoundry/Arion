@@ -1,0 +1,6 @@
+{"type":"session_meta","timestamp":"2026-01-01T00:00:01Z","payload":{"id":"example-codex","cli_version":"0.200.0"}}
+{"type":"event_msg","timestamp":"2026-01-01T00:00:10Z","payload":{"type":"task_started","turn_id":"example-turn"}}
+{"type":"response_item","timestamp":"2026-01-01T00:00:11Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Placeholder prompt"}]}}
+{"type":"response_item","timestamp":"2026-01-01T00:00:12Z","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Placeholder progress"}]}}
+{"type":"response_item","timestamp":"2026-01-01T00:00:13Z","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Placeholder reply"}]}}
+{"type":"event_msg","timestamp":"2026-01-01T00:00:14Z","payload":{"type":"task_complete","turn_id":"example-turn","last_agent_message":"Placeholder reply"}}

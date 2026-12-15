@@ -663,11 +663,14 @@ type State struct {
 	Account Account
 	// Cloud is the cloud polishing connection. It has no secrets.
 	Cloud Cloud
+	// Memory is the memory portal (spec 012). It has no evidence or secrets.
+	Memory Memory
 }
 
 // Actions are requests views make; implementations return quickly and do
 // slow work off the main thread.
 type Actions interface {
+	MemoryActions
 	OpenClipboard()
 	OpenClipboardSettings()
 	CloseClipboard()

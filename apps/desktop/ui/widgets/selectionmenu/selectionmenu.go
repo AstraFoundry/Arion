@@ -491,7 +491,8 @@ func (m *Menu) bar(c *ui.Context, store runtime.Store, tokens theme.Tokens, mess
 		for _, id := range clients {
 			m.trigger(c, popupClient+id, m.clientButton(c, tokens, messages, id))
 		}
-		if len(clients) > 0 && (l.copy != nil || l.vocab != nil) {
+		saving := store.State.Preferences.Memory.SourceOn(runtime.MemorySourceSelection)
+		if len(clients) > 0 && (l.copy != nil || l.vocab != nil || saving) {
 			divider(c, tokens)
 		}
 		if l.copy != nil && m.tool(c, tokens, messages, *l.copy, icons.Copy) {
@@ -499,6 +500,9 @@ func (m *Menu) bar(c *ui.Context, store runtime.Store, tokens theme.Tokens, mess
 		}
 		if l.vocab != nil && m.tool(c, tokens, messages, *l.vocab, icons.BookOpen) {
 			m.run(store, *l.vocab)
+		}
+		if saving && m.button(c.Key("action-save-memory"), tokens, messages.Text(copy.SelectionSaveMemory), icons.Brain) {
+			m.fail(memoryFailure(store.Actions.SaveSelectionToMemory()))
 		}
 		divider(c, tokens)
 		x := m.closeButton(c, tokens, messages)
@@ -583,8 +587,12 @@ func (m *Menu) clientButton(c *ui.Context, tokens theme.Tokens, messages copy.Ca
 
 // tool is a bar action that runs on click.
 func (m *Menu) tool(c *ui.Context, tokens theme.Tokens, messages copy.Catalog, action runtime.SelectionAction, icon *ui.SVG) bool {
-	name := messages.Text(title(action.ID))
-	button := ui.ButtonBase(c.Key("action-"+action.ID)).Height(toolHeight).Padding(0, 7).Gap(5).Radius(theme.RadiusMD).
+	return m.button(c.Key("action-"+action.ID), tokens, messages.Text(title(action.ID)), icon)
+}
+
+// button is the bar's action button: an icon and its name.
+func (m *Menu) button(c *ui.Context, tokens theme.Tokens, name string, icon *ui.SVG) bool {
+	button := ui.ButtonBase(c).Height(toolHeight).Padding(0, 7).Gap(5).Radius(theme.RadiusMD).
 		AlignItems(ui.Center).Shrink(0).Label(name)
 	if button.Hovered() {
 		button.Background(tokens.PillText.Alpha(0.08))
@@ -742,6 +750,17 @@ func (m *Menu) fail(key copy.Key) {
 		m.failure = key
 		m.revision++
 	}
+}
+
+// memoryFailure is Save to memory's failure line (MPT-15).
+func memoryFailure(err error) copy.Key {
+	switch {
+	case err == nil:
+		return ""
+	case runtime.CodeOf(err) == runtime.CodeSecureFieldBlocked:
+		return copy.FailSecureTitle
+	}
+	return copy.SelectionMemoryFailed
 }
 
 func failure(action runtime.SelectionAction, err error) copy.Key {

@@ -1,17 +1,25 @@
 package main
 
 import (
-	"arion.local/desktop/internal/center"
+	"context"
 	"encoding/json"
 	"log"
 	"os"
 
 	"arion.local/desktop/bootstrap"
 	"arion.local/desktop/infrastructure/diagnostics"
+	"arion.local/desktop/infrastructure/memorymcp"
+	"arion.local/desktop/internal/center"
 	"github.com/egoist/mygo"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := serveMemoryMCP(); err != nil {
+			log.Fatalf("application failed code=%s", diagnostics.Failure(err))
+		}
+		return
+	}
 	if handled, err := mygo.HandleNotificationRegistration(); handled || err != nil {
 		if err != nil {
 			log.Fatalf("notification registration failed code=%s", diagnostics.Failure(err))
@@ -44,4 +52,20 @@ func main() {
 	if err := app.Run(); err != nil {
 		log.Fatalf("application failed code=%s", diagnostics.Failure(err))
 	}
+}
+
+func serveMemoryMCP() error {
+	dir := os.Getenv("ARION_DATA_DIR")
+	if dir == "" {
+		var err error
+		dir, err = bootstrap.DefaultDataDir()
+		if err != nil {
+			return err
+		}
+	}
+	path, err := memorymcp.SocketPath(dir)
+	if err != nil {
+		return err
+	}
+	return memorymcp.ServeStdio(context.Background(), os.Stdin, os.Stdout, memorymcp.SocketCaller(path))
 }

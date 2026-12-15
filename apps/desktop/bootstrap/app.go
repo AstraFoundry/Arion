@@ -75,6 +75,7 @@ type Options struct {
 
 // App owns the running desktop application.
 type App struct {
+	portal              *memoryPortal
 	clipboard           *clipboardController
 	clipboardWin        *mygo.Window
 	center              center.Profile
@@ -173,6 +174,12 @@ type App struct {
 	// vocabulary indexes replaces once per change; memory is vocab for
 	// worker goroutines (edit learning, recall counts).
 	asrHotwords        []string
+	hotwordEntries     []domain.MemoryEntry
+	sceneScope         ports.MemoryScope
+	sceneMu            sync.Mutex
+	sceneActive        sceneUse
+	scenePending       sceneUse
+	sceneDisplaced     bool
 	vocabulary         *domain.Vocabulary
 	memory             *vocabulary.Store
 	keyboardVocabulary *keyboardVocabularyProjection
@@ -288,8 +295,12 @@ func New(opts Options) (*App, error) {
 		targets = countingTargets{Targets: a.targets, h: a.harness}
 	}
 	a.edits = &application.EditTracker{Report: a.learnEdit, Segmenter: wordseg.Segmenter{}}
+	router := application.NewPortalInferenceRouter(polishRouter{a})
+	router.SetEndpoint(polishRouter{a})
+	a.portal = &memoryPortal{inference: router}
 	deps := application.Dependencies{SelectMode: a.dictationMode, Diagnostics: a, Audio: capture, Recognizers: a.manager, Finalizer: finalizer, Targets: targets, Input: targets,
-		Rewriter: polishRouter{a}, History: a.history, Edits: a.edits, NewID: newID}
+		Rewriter: polishRouter{a}, History: a.history, Edits: a.edits, NewID: newID,
+		PortalInference: a.portal.inference, OnCommit: a.memoryDictationCommitted}
 	if a.ime != nil {
 		deps.IMETargets, deps.IMEInput, deps.Composition = a.ime, a.ime, a.ime
 	}
@@ -347,8 +358,9 @@ func (a *App) policy() domain.CorrectionPolicy {
 // recognitionHotwords snapshots approved canonical terms independently of polish.
 func (a *App) recognitionHotwords() []string {
 	a.snapshot.Lock()
-	defer a.snapshot.Unlock()
-	return append([]string(nil), a.asrHotwords...)
+	approved := append([]string(nil), a.asrHotwords...)
+	a.snapshot.Unlock()
+	return a.sceneHotwords(approved)
 }
 
 // rewritePolicy is read when a session starts and preserves the user's
@@ -560,6 +572,7 @@ func (a *App) ready() {
 	mygo.App.OnQuit(a.platform.StopHoldKey)
 	mygo.App.OnQuit(a.stopSelectionWatch)
 	a.createTray()
+	a.startMemory()
 	a.startClipboard()
 	a.createOverlay()
 	a.state.Model.Bundles = a.bundles()
@@ -766,6 +779,9 @@ func (a *App) refreshPermissions() bool {
 	}
 	a.state.Permissions = next
 	a.refreshHoldConsent(previous.InputMonitoring)
+	if a.portal != nil && a.screenGrabber().Supported() {
+		a.state.Memory.Capture.Access = next.ScreenRecording == arion.ConsentGranted
+	}
 	return changed
 }
 
@@ -1017,7 +1033,8 @@ func (a *App) loadVocabulary(create bool) {
 	index := domain.NewVocabulary(replaces)
 	a.snapshot.Lock()
 	a.replaces, a.vocabulary, a.memory = replaces, index, a.vocab
-	a.asrHotwords = domain.ASRHotwords(vocabulary.Memory(entries))
+	a.hotwordEntries = vocabulary.Memory(entries)
+	a.asrHotwords = domain.ASRHotwords(a.hotwordEntries)
 	a.snapshot.Unlock()
 	a.queueKeyboardVocabulary(entries)
 }

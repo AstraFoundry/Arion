@@ -38,6 +38,7 @@ var sections = []sectionInfo{
 	{id: Microphone, icon: icons.Mic, title: copy.NavMicrophone},
 	{id: Model, icon: icons.Cpu, title: copy.NavModel, attention: func(s runtime.Store) bool { return model.NeedsAction(s.State.Model) }},
 	{id: Vocabulary, icon: icons.BookOpen, title: copy.NavVocabulary},
+	{id: Memory, icon: icons.Brain, title: copy.NavMemory, attention: memoryAttention},
 	{id: Clipboard, icon: icons.Clipboard, title: copy.ClipboardTitle},
 	{id: About, icon: icons.Info, title: copy.NavAbout, attention: func(s runtime.Store) bool { return s.State.Update.Pending() }},
 	{id: Account, title: copy.NavAccount, shown: func(s runtime.Store) bool { return !s.State.Account.Disabled }, card: true},
@@ -56,4 +57,22 @@ func (s sectionInfo) visible(store runtime.Store) bool { return s.shown == nil |
 
 func (s sectionInfo) waiting(store runtime.Store) bool {
 	return s.attention != nil && s.attention(store)
+}
+
+// memoryAttention marks Memory while the portal is on and its store or a
+// connected destination has failed.
+func memoryAttention(s runtime.Store) bool {
+	if !s.State.Preferences.Memory.Enabled {
+		return false
+	}
+	m := s.State.Memory
+	if m.Store.Failure != "" {
+		return true
+	}
+	for _, t := range m.Targets {
+		if t.Phase == runtime.MemoryConnected && t.Failure != "" {
+			return true
+		}
+	}
+	return false
 }

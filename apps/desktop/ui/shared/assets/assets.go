@@ -18,6 +18,10 @@ var (
 	teamPNG []byte
 	//go:embed feishu.png
 	feishuPNG []byte
+	//go:embed powercontext.png
+	powerContextPNG []byte
+	//go:embed nowledge.png
+	nowledgePNG []byte
 )
 
 // Mark is the app icon, drawn wherever Arion names itself.
@@ -34,6 +38,13 @@ var Team = mustDecode(teamPNG)
 
 // Feishu is Feishu's logo, which links to the community group.
 var Feishu = mustDecode(feishuPNG)
+
+// PowerContext and Nowledge are the memory gateways' own app icons, which
+// name them in Settings › Memory.
+var (
+	PowerContext = mustDecode(powerContextPNG)
+	Nowledge     = mustDecode(nowledgePNG)
+)
 
 // mustDecode decodes an embedded image; one that does not decode is a
 // build defect, not a runtime condition.

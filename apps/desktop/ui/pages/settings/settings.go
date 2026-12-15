@@ -12,6 +12,7 @@ import (
 	"arion.local/desktop/ui/features/diagnostics"
 	"arion.local/desktop/ui/features/holdkey"
 	"arion.local/desktop/ui/features/keyboard"
+	"arion.local/desktop/ui/features/memory"
 	"arion.local/desktop/ui/features/microphone"
 	"arion.local/desktop/ui/features/modelchoice"
 	"arion.local/desktop/ui/features/permissions"
@@ -47,6 +48,7 @@ const (
 	Model      = "model"
 	Vocabulary = "vocabulary"
 	Clipboard  = "clipboard"
+	Memory     = "memory"
 	Account    = "account"
 	About      = "about"
 )
@@ -74,6 +76,9 @@ const (
 type Page struct {
 	developer       diagnostics.DeveloperEntry
 	clipboardPicker holdkey.PickerState
+	memoryPicker    holdkey.PickerState
+	memory          memory.Nav
+	suggestions     memory.SuggestionState
 	holdPicker      holdkey.PickerState
 	secondPicker    holdkey.PickerState
 	translatePicker holdkey.PickerState
@@ -119,6 +124,10 @@ func (p *Page) Render(c *ui.Context, store runtime.Store) {
 		if p.shown == Clipboard {
 			p.clipboardPicker.Close(store)
 		}
+		if p.shown == Memory {
+			p.memoryPicker.Close(store)
+			p.memory = memory.Nav{}
+		}
 		if p.shown == Keyboard {
 			store.Actions.CancelInputMethodSetup()
 		}
@@ -157,7 +166,7 @@ func (p *Page) Render(c *ui.Context, store runtime.Store) {
 			ui.Scroll(c).Grow(1).Children(func() {
 				key := p.Section
 				if sub {
-					key += "/" + string(p.model) + "/" + p.cloud.Provider + "/" + string(p.about)
+					key += "/" + string(p.model) + "/" + p.cloud.Provider + "/" + string(p.about) + "/" + memory.Title(store, &p.memory)
 				}
 				content := ui.Column(c.Key(key)).Gap(theme.GapGroup).Padding(8, theme.Gutter, theme.Gutter, theme.Gutter).
 					Transition(ui.ElementTransition{Animation: &theme.Settle, Position: true, Enter: &ui.Motion{Y: 8}})
@@ -194,6 +203,7 @@ func (p *Page) Close(store runtime.Store) {
 	p.secondPicker.Close(store)
 	p.translatePicker.Close(store)
 	p.clipboardPicker.Close(store)
+	p.memoryPicker.Close(store)
 	if p.Section == Keyboard {
 		store.Actions.CancelInputMethodSetup()
 	}
@@ -298,6 +308,7 @@ func (p *Page) section(c *ui.Context, store runtime.Store, tokens theme.Tokens) 
 	case Model:
 		p.modelSection(c, store, tokens)
 	case Vocabulary:
+		memory.Suggestions(c, store, tokens, &p.suggestions)
 		vocabulary.Learning(c, store, tokens)
 		vocabulary.Editor(c, store, tokens, &p.draft, keyboard.Ready(store))
 	case Clipboard:
@@ -305,6 +316,11 @@ func (p *Page) section(c *ui.Context, store runtime.Store, tokens theme.Tokens) 
 			p.clipboardPicker.Close(store)
 		}
 		clipboard.Settings(c, store, tokens, func() { holdkey.ClipboardSetting(c, store, &p.clipboardPicker) })
+	case Memory:
+		if p.memory.Sub() {
+			p.memoryPicker.Close(store)
+		}
+		memory.Settings(c, store, tokens, &p.memory, func() { holdkey.MemoryCaptureSetting(c, store, &p.memoryPicker) })
 	case Account:
 		signin.Card(c, store, tokens)
 		usagesharing.Switch(c, store, tokens)
@@ -454,23 +470,30 @@ func (p *Page) nav(c *ui.Context, store runtime.Store, tokens theme.Tokens) {
 
 // subPage reports a page under the current section.
 func (p *Page) subPage() bool {
-	return (p.Section == Model && p.model != modelIndex) || (p.Section == About && p.about != aboutIndex)
+	return (p.Section == Model && p.model != modelIndex) || (p.Section == About && p.about != aboutIndex) ||
+		(p.Section == Memory && p.memory.Sub())
 }
 
 func (p *Page) subTitle(store runtime.Store) string {
-	if p.Section == About {
+	switch p.Section {
+	case About:
 		return store.Copy().Text(copy.AboutContributors)
+	case Memory:
+		return memory.Title(store, &p.memory)
 	}
 	return p.modelTitle(store)
 }
 
 // back leaves the current page for the one above it.
 func (p *Page) back() {
-	if p.Section == About {
+	switch p.Section {
+	case About:
 		p.about = aboutIndex
-		return
+	case Memory:
+		p.memory.Back()
+	default:
+		p.modelBack()
 	}
-	p.modelBack()
 }
 
 func (p *Page) modelTitle(store runtime.Store) string {
