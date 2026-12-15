@@ -25,6 +25,12 @@ jobs:
         with:
           go-version: '1.27.3'
           cache: false
+      - name: Prepare Windows SQLCipher provider
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash scripts/prepare-windows-sqlcipher.sh
+      - name: Exercise encrypted storage
+        run: go test -tags sqlcipher -count=1 ./apps/desktop/infrastructure/evidencestore
       - name: Native desktop and memory settings
         run: node scripts/run-native-e2e.mjs
       - name: Memory transport and gateway tests
