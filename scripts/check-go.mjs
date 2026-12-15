@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requireSQLCipher, sqlcipherEnv } from './lib/sqlcipher-build.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.argv[2];
@@ -28,8 +29,11 @@ function run(command, args, cwd, env, capture = false) {
 }
 for (const module of modules) {
   const cwd = path.join(root, module);
+  const desktop = module === 'apps/desktop';
+  if (mode === 'desktop' && desktop) requireSQLCipher(root);
   // Portable modules build without the workspace; the desktop links cgo speech runtimes.
-  const env = { ...process.env, ...(module === 'apps/desktop' ? { CGO_ENABLED: '1' } : { GOWORK: 'off' }) };
+  let env = desktop ? { ...process.env, CGO_ENABLED: '1' } : { ...process.env, GOWORK: 'off' };
+  if (mode === 'desktop' && desktop) env = sqlcipherEnv(env);
   // Relative paths keep Windows formatting commands within its command-line limit.
   const files = sourceFiles(cwd).map(file => path.relative(cwd, file));
   if (mode === 'format') run('gofmt', ['-w', ...files], cwd, env);
@@ -40,8 +44,9 @@ for (const module of modules) {
     const unformatted = run('gofmt', ['-l', ...files], cwd, env, true).trim();
     if (unformatted) { console.error(`Unformatted Go files:\n${unformatted}`); process.exit(1); }
     // Cache compilation, but execute every desktop test on each native CI run.
-    run('go', ['test', ...(mode === 'desktop' ? ['-count=1'] : []), './...'], cwd, env);
-    run('go', ['vet', './...'], cwd, env);
+    const tags = mode === 'desktop' ? ['-tags', 'sqlcipher'] : [];
+    run('go', ['test', ...tags, ...(mode === 'desktop' ? ['-count=1'] : []), './...'], cwd, env);
+    run('go', ['vet', ...tags, './...'], cwd, env);
   }
 }
 if (mode === 'desktop' && process.platform === 'darwin') {

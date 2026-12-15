@@ -28,6 +28,7 @@ type Entry struct {
 	Hotword        bool   `json:"hotword,omitempty"`
 	KeyboardPinyin string `json:"keyboardPinyin,omitempty"`
 	Origin         string `json:"origin"`
+	Provenance     string `json:"provenance,omitempty"`
 	Uses           int    `json:"uses,omitempty"`
 	Recalls        int    `json:"recalls,omitempty"`
 	// Created and Used are Unix seconds.
@@ -157,14 +158,19 @@ func (s *Store) update(change func([]domain.MemoryEntry) ([]domain.MemoryEntry, 
 	}
 	// Unapproved entries are not memory; keep them as they are.
 	var kept []Entry
+	provenance := make(map[string]string)
 	for _, e := range entries {
 		if !e.Approved {
 			kept = append(kept, e)
+		} else if e.Provenance != "" {
+			provenance[e.ID] = e.Provenance
 		}
 	}
 	memory, results := change(Memory(entries))
 	for _, m := range memory {
-		kept = append(kept, entryOf(m))
+		entry := entryOf(m)
+		entry.Provenance = provenance[entry.ID]
+		kept = append(kept, entry)
 	}
 	return results, s.write(kept)
 }
@@ -255,6 +261,11 @@ func (s *Store) Remove(id string) error {
 // AddHotword saves one independent canonical term in the same encrypted file.
 // It does not add a replacement or promote an existing learned alias.
 func (s *Store) AddHotword(text string) (Entry, error) {
+	return s.AddHotwordWithProvenance(text, "")
+}
+
+// AddHotwordWithProvenance records how an approved canonical term was found.
+func (s *Store) AddHotwordWithProvenance(text, provenance string) (Entry, error) {
 	term, err := domain.NormalizeHotword(text)
 	if err != nil {
 		return Entry{}, ErrInvalid
@@ -271,7 +282,7 @@ func (s *Store) AddHotword(text string) (Entry, error) {
 		}
 	}
 	now := time.Now().Unix()
-	entry := Entry{ID: newEntryID(), To: term, Hotword: true, Approved: true, Origin: string(domain.OriginUser), Created: now, Used: now}
+	entry := Entry{ID: newEntryID(), To: term, Hotword: true, Approved: true, Origin: string(domain.OriginUser), Provenance: provenance, Created: now, Used: now}
 	entries = append(entries, entry)
 	if err := s.write(entries); err != nil {
 		return Entry{}, err

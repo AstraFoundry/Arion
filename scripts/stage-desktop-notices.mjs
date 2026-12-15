@@ -1,6 +1,6 @@
 // Preserve licenses of the pinned Go modules and the model provenance in packages.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { desktopFonts } from './lib/desktop-fonts.mjs';
@@ -31,6 +31,14 @@ writeFileSync(path.join(destination, 'go-modules.json'), `${JSON.stringify(recor
 const native = JSON.parse(readFileSync(path.join(root, 'scripts/native-notices.json'), 'utf8'));
 for (const spec of native.files) copyFileSync(pinnedFile(spec), path.join(destination, spec.name));
 copyFileSync(path.join(root, 'scripts/native-notices.json'), path.join(destination, 'native-notices.json'));
+const dependencies = path.join(root, 'third_party');
+if (existsSync(path.join(dependencies, 'sqlcipher', 'sqlite3.c'))) {
+  copyFileSync(path.join(dependencies, 'sqlcipher', 'LICENSE.md'), path.join(destination, 'SQLCipher-LICENSE.md'));
+  copyFileSync(path.join(dependencies, 'sqlcipher-upstream-sha256.json'), path.join(destination, 'sqlcipher-upstream-sha256.json'));
+  if (process.platform === 'win32' && existsSync(path.join(dependencies, 'libtomcrypt', 'libtomcrypt.a'))) {
+    copyFileSync(path.join(dependencies, 'libtomcrypt', 'LICENSE'), path.join(destination, 'LibTomCrypt-LICENSE'));
+  }
+}
 if (process.platform === 'win32') {
   const { directory, manifest } = desktopFonts(root);
   copyFileSync(path.join(directory, manifest.license), path.join(destination, 'SourceHanSans-OFL.txt'));

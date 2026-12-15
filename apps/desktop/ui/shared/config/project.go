@@ -46,3 +46,19 @@ var CloudProviders = map[string]string{
 	"openai-compatible":    "OpenAI compatible",
 	"anthropic-compatible": "Anthropic compatible",
 }
+
+// MemoryNames names the memory portal's destinations and agent clients by
+// their runtime IDs.
+var MemoryNames = map[string]string{
+	"powercontext": "PowerContext",
+	"nowledge":     "Nowledge Mem",
+	"claude-code":  "Claude Code",
+	"codex":        "Codex",
+}
+
+// MemoryDefaultURLs are the addresses each destination serves on this
+// device by default, shown as placeholders.
+var MemoryDefaultURLs = map[string]string{
+	"powercontext": "http://127.0.0.1:8000",
+	"nowledge":     "http://127.0.0.1:14242",
+}

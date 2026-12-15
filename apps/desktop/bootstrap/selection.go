@@ -172,17 +172,22 @@ func (a *App) currentSelection() (application.SelectionOffer, bool) {
 }
 
 func (a *App) confirmSelectionReadable() error {
+	_, err := a.readActionSelection()
+	return err
+}
+
+func (a *App) readActionSelection() (application.SelectionReading, error) {
 	if !a.preferences().Selection.Enabled {
-		return application.ErrSelectionAction
+		return application.SelectionReading{}, application.ErrSelectionAction
 	}
 	reading, err := a.readSelection()
 	if err != nil {
-		return err
+		return application.SelectionReading{}, err
 	}
 	if reading.Secure {
-		return domain.Fail(domain.CodeSecureFieldBlocked, "secure field")
+		return application.SelectionReading{}, domain.Fail(domain.CodeSecureFieldBlocked, "secure field")
 	}
-	return nil
+	return reading, nil
 }
 
 func (a *App) performSelection(apply func(string) error) error {

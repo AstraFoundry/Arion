@@ -24,6 +24,10 @@ func clipboardAccelerator(key application.HoldKey) string {
 }
 
 func (a *App) clipboardKeyConflicts(key application.HoldKey) bool {
-	assigned, ok := application.ClipboardShortcutKey(runtime.GOOS, a.state.Preferences.Clipboard.Shortcut)
-	return ok && application.HoldKeysConflict(key, assigned)
+	p := a.state.Preferences
+	if assigned, ok := application.ClipboardShortcutKey(runtime.GOOS, p.Clipboard.Shortcut); ok && application.HoldKeysConflict(key, assigned) {
+		return true
+	}
+	capture, ok := application.ClipboardShortcutKey(runtime.GOOS, p.Memory.CaptureShortcut)
+	return ok && application.HoldKeysConflict(key, capture)
 }

@@ -203,7 +203,8 @@ func (t *Targets) Capture(_ context.Context, id contracts.Identity) (contracts.T
 		delete(t.targets, oldest)
 	}
 	t.mu.Unlock()
-	return contracts.TargetSnapshot{Identity: id, Target: token, Sensitive: secure}, nil
+	appID, appName := memoryApp(foreground)
+	return contracts.TargetSnapshot{Identity: id, Target: token, Sensitive: secure, Application: appID, ApplicationName: appName}, nil
 }
 
 // FocusOwner and Peek: the Windows adapter does not describe targets for

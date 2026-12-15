@@ -15,6 +15,7 @@ These documents are normative for implementation. Research recommendations requi
 | [009 Contextual rewriting](009-contextual-rewrite.md) | Optional local scene-aware rewrite candidates, preservation and evaluation gates |
 | [010 Clipboard history](010-clipboard.md) | Opt-in local resource history, file references, internal-write exclusion and native paste |
 | [011 Selection actions](011-selection-actions.md) | Selection preferences, allowlisted client URLs, mouse-up popover, copy, and hotword save |
+| [012 Memory portal](012-memory-portal.md) | Opt-in local capture, encrypted evidence, memory gateway delivery, vocabulary suggestions and scene hotwords |
 
 ## Product choices
 

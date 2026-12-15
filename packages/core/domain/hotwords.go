@@ -12,6 +12,8 @@ const (
 	MaxASRHotwords     = 64
 	MaxASRContextRunes = 2048
 	MaxHotwordRunes    = 64
+	maxSceneHotwords   = 16
+	maxSceneRunes      = 512
 )
 
 var ErrInvalidHotword = errors.New("hotword must be a bounded term without control characters or model tokens")
@@ -114,6 +116,43 @@ func ASRHotwords(entries []MemoryEntry) []string {
 		if len(out) == MaxASRHotwords {
 			break
 		}
+	}
+	return out
+}
+
+// ASRHotwordsWithScene selects approved hotwords, then fills spare snapshot
+// capacity with canonical scene terms in caller order. The scene budget
+// includes every separator added to the context.
+func ASRHotwordsWithScene(entries []MemoryEntry, scene []string) []string {
+	out := ASRHotwords(entries)
+	if len(scene) == 0 || len(out) == MaxASRHotwords {
+		return out
+	}
+	seen := make(map[string]bool, len(out))
+	for _, term := range out {
+		seen[term] = true
+	}
+	remainingRunes := min(maxSceneRunes, MaxASRContextRunes-utf8.RuneCountInString(strings.Join(out, " ")))
+	remainingTerms := min(maxSceneHotwords, MaxASRHotwords-len(out))
+	for _, term := range scene {
+		if remainingTerms == 0 || remainingRunes == 0 {
+			break
+		}
+		normalized, err := NormalizeHotword(term)
+		if err != nil || normalized != term || seen[term] {
+			continue
+		}
+		size := utf8.RuneCountInString(term)
+		if len(out) > 0 {
+			size++
+		}
+		if size > remainingRunes {
+			continue
+		}
+		out = append(out, term)
+		seen[term] = true
+		remainingTerms--
+		remainingRunes -= size
 	}
 	return out
 }

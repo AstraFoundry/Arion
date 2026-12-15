@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"time"
 
+	"arion.local/core/application"
 	"arion.local/core/contracts"
 	"arion.local/core/domain"
 	"arion.local/desktop/ui/shared/copy"
@@ -35,5 +36,18 @@ func (a *App) drainClipboardDictations() {
 	item := cc.pendingDictations[len(cc.pendingDictations)-1]
 	cc.pendingDictations = cc.pendingDictations[:len(cc.pendingDictations)-1]
 	limits := a.state.Preferences.Clipboard.Limits
-	a.clipboardWork(func() ([]domain.Clip, error) { return cc.service.Capture(item.Payload, limits, item.Copied) }, copy.ClipboardSaveFailed)
+	portalOn := a.portal != nil && a.state.Preferences.Memory.SourceOn(application.MemorySourceClipboard)
+	var epoch uint64
+	if portalOn {
+		epoch = a.portal.clipboardEpoch
+	}
+	a.clipboardWork(func() ([]domain.Clip, error) {
+		items, err := cc.service.Capture(item.Payload, limits, item.Copied)
+		if err == nil && portalOn {
+			a.post(func() {
+				a.memoryClipboardRecorded(item.Payload, item.Copied, contracts.TargetSnapshot{}, false, epoch)
+			})
+		}
+		return items, err
+	}, copy.ClipboardSaveFailed)
 }

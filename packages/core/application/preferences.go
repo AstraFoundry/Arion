@@ -28,11 +28,14 @@ type Preferences struct {
 	Clipboard     ClipboardPreferences `json:"clipboard"`
 	// Selection is the global selection popover. Enabled is off until the
 	// user turns it on. Omitempty keeps profiles written before it existed valid.
-	Selection           SelectionPreferences `json:"selection,omitempty"`
-	Version             int                  `json:"version"`
-	UILanguage          UILanguage           `json:"uiLanguage"`
-	OnboardingCompleted bool                 `json:"onboardingCompleted"`
-	HoldKey             HoldKey              `json:"holdKey"`
+	Selection SelectionPreferences `json:"selection,omitempty"`
+	// Memory is the memory portal (spec 012). The zero value keeps it off;
+	// omitzero keeps profiles written before it existed valid.
+	Memory              MemoryPreferences `json:"memory,omitzero"`
+	Version             int               `json:"version"`
+	UILanguage          UILanguage        `json:"uiLanguage"`
+	OnboardingCompleted bool              `json:"onboardingCompleted"`
+	HoldKey             HoldKey           `json:"holdKey"`
 	// SecondHoldKey is an optional second dictation shortcut. It uses the
 	// same hold and tap gesture as HoldKey and can listen at the same time.
 	// HoldOff disables it. Profiles written before it existed stay off.
@@ -228,6 +231,10 @@ func (p Preferences) Normalize(platform string) (Preferences, []string) {
 	if selection, changed := p.Selection.normalize(); changed {
 		p.Selection = selection
 		repaired = append(repaired, "selection")
+	}
+	if memory, changed := p.Memory.normalize(); changed {
+		p.Memory = memory
+		repaired = append(repaired, "memory")
 	}
 	if next := p.WithAccountDisplay(p.AccountIssuer, p.AccountSubject, p.AccountName, p.AccountEmail); next.AccountIssuer != p.AccountIssuer || next.AccountSubject != p.AccountSubject || next.AccountName != p.AccountName || next.AccountEmail != p.AccountEmail {
 		p = next

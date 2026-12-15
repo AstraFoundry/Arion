@@ -23,11 +23,11 @@ void arion_screen_request(void) { CGRequestScreenCaptureAccess(); }
 // recognize returns the image's text in reading order: observations are
 // grouped into lines by vertical overlap, lines top to bottom, words left
 // to right.
-static int recognize(CGImageRef image, int level, char **out, double *ms) {
+static int recognize(CGImageRef image, int level, int correction, char **out, double *ms) {
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
     VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
     request.recognitionLevel = level == ARION_OCR_FAST ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
-    request.usesLanguageCorrection = level != ARION_OCR_FAST;
+    request.usesLanguageCorrection = correction ? YES : NO;
     NSArray<NSString *> *supported = [request supportedRecognitionLanguagesAndReturnError:nil] ?: @[];
     NSMutableArray<NSString *> *languages = [NSMutableArray array];
     for (NSString *wanted in @[@"zh-Hans", @"en-US"]) {
@@ -87,9 +87,18 @@ int arion_ocr_image(const void *bytes, long length, int level, char **out, doubl
         CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
         CFRelease(source);
         if (!image) return ARION_CONTEXT_FAILED;
-        int status = recognize(image, level, out, ms);
+        int status = recognize(image, level, level != ARION_OCR_FAST, out, ms);
         CGImageRelease(image);
         return status;
+    }
+}
+
+int arion_screen_recognize(void *image, char **out, double *ms) {
+    *out = NULL;
+    *ms = 0;
+    if (!image) return ARION_CONTEXT_FAILED;
+    @autoreleasepool {
+        return recognize((CGImageRef)image, ARION_OCR_ACCURATE, 0, out, ms);
     }
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"arion.local/core/application"
@@ -45,6 +46,10 @@ func (p *selectionPlatform) StartSelectionWatch(sink func()) error {
 func (p *selectionPlatform) StopSelectionWatch() { p.stopped++ }
 
 func TestSelectionWatchSwitchSecureAndURL(t *testing.T) {
+	synctest.Test(t, testSelectionWatchSwitchSecureAndURL)
+}
+
+func testSelectionWatchSwitchSecureAndURL(t *testing.T) {
 	platform := &selectionPlatform{text: "SelectionTerm"}
 	app := &App{platform: platform}
 	app.prefs = application.DefaultPreferences("linux")
@@ -54,6 +59,7 @@ func TestSelectionWatchSwitchSecureAndURL(t *testing.T) {
 		t.Fatal("the watch started without a change")
 	}
 	app.syncSelectionWatch(false, true)
+	defer close(app.selectionClicks)
 	if platform.started != 1 || platform.sink == nil {
 		t.Fatal("the watch did not start")
 	}
@@ -65,12 +71,9 @@ func TestSelectionWatchSwitchSecureAndURL(t *testing.T) {
 	app.prefs.Selection.Enabled = false
 	app.syncSelectionWatch(true, false)
 	platform.sink()
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if platform.reads.Load() != 1 {
-			t.Fatalf("switch off read the selection: reads=%d", platform.reads.Load())
-		}
-		time.Sleep(10 * time.Millisecond)
+	synctest.Wait()
+	if platform.reads.Load() != 1 {
+		t.Fatalf("switch off read the selection: reads=%d", platform.reads.Load())
 	}
 	if _, ok := app.currentSelection(); platform.stopped != 1 || ok {
 		t.Fatal("switch off kept the offer")
@@ -108,6 +111,10 @@ func TestSelectionWatchSwitchSecureAndURL(t *testing.T) {
 }
 
 func TestSelectionDisableFromBar(t *testing.T) {
+	synctest.Test(t, testSelectionDisableFromBar)
+}
+
+func testSelectionDisableFromBar(t *testing.T) {
 	safari := application.SelectionSource{App: "com.apple.Safari", AppName: "Safari", Site: "example.com"}
 	platform := &selectionPlatform{text: "SelectionTerm", source: safari}
 	app := &App{platform: platform, prefStore: settings.Store{Path: filepath.Join(t.TempDir(), "preferences.json")}}
@@ -115,6 +122,7 @@ func TestSelectionDisableFromBar(t *testing.T) {
 	app.prefs.Selection.Enabled = true
 	app.state.Preferences = app.prefs
 	app.syncSelectionWatch(false, true)
+	defer close(app.selectionClicks)
 	platform.sink()
 	waitSelection(t, func() bool {
 		offer, ok := app.currentSelection()
@@ -142,7 +150,7 @@ func TestSelectionDisableFromBar(t *testing.T) {
 	}
 	reads := platform.reads.Load()
 	platform.sink()
-	time.Sleep(50 * time.Millisecond)
+	synctest.Wait()
 	if platform.reads.Load() != reads {
 		t.Fatal("a paused bar read the selection")
 	}
@@ -191,6 +199,10 @@ func TestSelectionVocabularyReopens(t *testing.T) {
 }
 
 func TestSelectionPlacementAndEmptySecure(t *testing.T) {
+	synctest.Test(t, testSelectionPlacementAndEmptySecure)
+}
+
+func testSelectionPlacementAndEmptySecure(t *testing.T) {
 	bounds := mygo.Rectangle{X: 8, Y: 16, Width: 40, Height: 12}
 	if got := selectionPlacement(bounds, true, mygo.Point{X: 1, Y: 2}); got != bounds {
 		t.Fatalf("bounds %+v", got)
@@ -214,6 +226,7 @@ func TestSelectionPlacementAndEmptySecure(t *testing.T) {
 	app := &App{platform: platform}
 	app.prefs.Selection.Enabled = true
 	app.syncSelectionWatch(false, true)
+	defer close(app.selectionClicks)
 	platform.sink()
 	waitSelection(t, func() bool { return platform.reads.Load() == 1 })
 	if _, ok := app.currentSelection(); ok {
@@ -229,12 +242,10 @@ func TestSelectionPlacementAndEmptySecure(t *testing.T) {
 
 func waitSelection(t *testing.T, ready func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if ready() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	// The read counter advances before the worker finishes publishing.
+	// Wait for the worker to block on the next click before touching UI state.
+	synctest.Wait()
+	if !ready() {
+		t.Fatal("selection read did not finish")
 	}
-	t.Fatal("selection read did not finish")
 }

@@ -85,6 +85,7 @@ func (x actions) RecordShortcut(owner string) {
 	if a.clipboard != nil {
 		a.registerClipboardShortcut()
 	}
+	a.registerMemoryCaptureShortcut()
 	a.invalidate()
 }
 
@@ -139,8 +140,10 @@ func (x actions) UpdatePreferences(change func(*application.Preferences)) {
 		a.state.Clipboard.Error = ""
 		a.configureClipboard(before.Clipboard)
 	}
+	a.configureMemory(before)
 	if a.clipboard != nil && (next.HoldKey != before.HoldKey || next.SecondHoldKey != before.SecondHoldKey || next.TranslateKey != before.TranslateKey) {
 		a.registerClipboardShortcut()
+		a.registerMemoryCaptureShortcut()
 	}
 	if next.LaunchAtLogin != before.LaunchAtLogin {
 		_ = mygo.App.SetOpenAtLogin(next.LaunchAtLogin)
@@ -440,6 +443,10 @@ func (x actions) SetKeyboardPinyin(id, spelling, reading string) error {
 
 // AddHotword saves a standalone ASR spelling without a correction alias.
 func (x actions) AddHotword(text string) error {
+	return x.addHotword(text, "")
+}
+
+func (x actions) addHotword(text, provenance string) error {
 	if _, err := domain.NormalizeHotword(text); err != nil {
 		return arion.ErrVocabularyInvalid
 	}
@@ -448,7 +455,7 @@ func (x actions) AddHotword(text string) error {
 	if a.vocab == nil {
 		return errVocabularyUnavailable
 	}
-	if _, err := a.vocab.AddHotword(text); err != nil {
+	if _, err := a.vocab.AddHotwordWithProvenance(text, provenance); err != nil {
 		if errors.Is(err, vocabstore.ErrInvalid) {
 			return arion.ErrVocabularyInvalid
 		}

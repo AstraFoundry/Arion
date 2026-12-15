@@ -34,6 +34,8 @@ var (
 	ArrowUp           = load("arrow-up")
 	AudioLines        = load("audio-lines")
 	BookOpen          = load("book-open")
+	Brain             = load("brain")
+	ScanText          = load("scan-text")
 	Briefcase         = load("briefcase")
 	Check             = load("check")
 	ChartLine         = load("chart-line")

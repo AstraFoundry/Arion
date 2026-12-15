@@ -33,6 +33,7 @@ func (a *App) memoryStore() *vocabulary.Store {
 // learnEdit persists the corrections of one tracked edit off the main
 // thread and shows the newest learned entry. Logs carry no text (PRV-05).
 func (a *App) learnEdit(report application.EditReport) {
+	a.noteSceneCorrection(report)
 	a.recordEntry(diagnostics.Entry{Event: "edit_learning", Reason: string(report.Settlement), Outcome: string(report.Outcome.Verdict), Count: len(report.Outcome.Pairs), Reads: report.Reads, Failures: report.Failures})
 	if report.Outcome.Verdict != domain.EditLearned || !a.learning() {
 		return

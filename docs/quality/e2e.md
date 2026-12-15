@@ -4,6 +4,8 @@
 
 `make e2e` / `pnpm e2e:native` runs build-tagged Go tests in an actual macOS/Windows desktop session. The test hosts the production composition root (`bootstrap.App`) in an isolated temporary profile on MyGo's native loop.
 
+`TestNativeMemoryRoundTrip` writes separate synthetic dictations through both production HTTP adapters to a loopback fixture. It recalls them together over the private Unix socket or Windows named pipe, opens Memory settings during the delayed search and checks the window capture and both returned texts. This test uses no installed gateway or model.
+
 The offline native fixture has no update scheduler. Its build-tagged `ShowUpdateReminderForTest` explicitly creates only a reminder ledger in that temporary profile, so the production reminder window and Later/Dismiss persistence remain exercised without a release feed, transaction recovery or background update work. Unsupported production builds still leave update state untouched.
 
 DSK-A09 also switches language through the production preference action with settings/onboarding already open, checks native titles in both directions and captures Chinese Content.

@@ -394,3 +394,34 @@ func (c Catalog) FeedbackPrompt(url, version, platform string) string {
 func (c Catalog) FeedbackDemoAsk(agent string) string {
 	return c.format(FormatFeedbackDemoAsk, "agent", agent)
 }
+
+// MemoryRecords counts saved memory items.
+func (c Catalog) MemoryRecords(n int) string {
+	if n == 1 {
+		return c.Text(FormatMemoryRecord)
+	}
+	return c.format(FormatMemoryRecords, "value", c.Count(n))
+}
+
+// MemoryCaptured reports how many characters a screen capture saved.
+func (c Catalog) MemoryCaptured(n int) string {
+	return c.format(FormatMemoryCaptured, "value", c.Count(n))
+}
+
+// MemoryPending counts items waiting for a destination.
+func (c Catalog) MemoryPending(n int) string {
+	return c.format(FormatMemoryPending, "value", c.Count(n))
+}
+
+// MemoryDays formats the retention period.
+func (c Catalog) MemoryDays(n int) string {
+	if n == 1 {
+		return c.Text(FormatMemoryDay)
+	}
+	return c.format(FormatMemoryDays, "value", c.Count(n))
+}
+
+// MemorySeen counts how often memory saw a suggested term.
+func (c Catalog) MemorySeen(n int) string {
+	return c.format(FormatMemorySeen, "value", c.Count(n))
+}
