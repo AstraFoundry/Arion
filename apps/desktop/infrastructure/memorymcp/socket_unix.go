@@ -3,6 +3,7 @@
 package memorymcp
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -64,4 +65,8 @@ func (s *userSocket) Close() error {
 		removeErr = nil
 	}
 	return errors.Join(err, removeErr)
+}
+
+func dialContext(ctx context.Context, path string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "unix", path)
 }

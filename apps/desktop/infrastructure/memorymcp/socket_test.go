@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -13,7 +14,11 @@ import (
 func TestSocketPermissionAndRead(t *testing.T) {
 	// macOS rejects a Unix socket path longer than the sockaddr limit.
 	// The app data directory fits; the default test temp path does not.
-	dir, err := os.MkdirTemp("/tmp", "amcp")
+	base := ""
+	if runtime.GOOS == "darwin" {
+		base = "/tmp"
+	}
+	dir, err := os.MkdirTemp(base, "amcp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,5 +70,64 @@ func TestSocketPermissionAndRead(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("socket serve did not stop")
+	}
+}
+
+type deadlineCaller struct {
+	limit time.Time
+}
+
+func (d deadlineCaller) Call(ctx context.Context, call Call) (any, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok || deadline.After(d.limit) {
+		return "missing deadline", nil
+	}
+	return call.Query, nil
+}
+
+func TestSocketConcurrentClientDeadlines(t *testing.T) {
+	dir := t.TempDir()
+	if runtime.GOOS == "darwin" {
+		short, err := os.MkdirTemp("/tmp", "amcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(short)
+		dir = short
+	}
+	path, err := SocketPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	limit := time.Now().Add(5 * time.Second)
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, ln, deadlineCaller{limit}) }()
+	client, stop := context.WithDeadline(ctx, limit)
+	defer stop()
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			query := strings.Repeat("q", i+1)
+			got, err := SocketCaller(path).Call(client, Call{Name: "recall", Query: query})
+			if err != nil || got != query {
+				t.Errorf("client %d: %v, %v", i, got, err)
+			}
+		})
+	}
+	wg.Wait()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("listener did not stop")
 	}
 }

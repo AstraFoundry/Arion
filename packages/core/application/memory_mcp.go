@@ -16,9 +16,11 @@ const (
 	// MCPResultLimit is the most evidence one read tool returns.
 	MCPResultLimit = 20
 	// MCPTextBytes is the most text one result carries.
-	MCPTextBytes    = 2 * 1024
-	mcpRecallBudget = 14 * time.Second
-	mcpPeerGrace    = 500 * time.Millisecond
+	MCPTextBytes       = 2 * 1024
+	mcpRecallBudget    = 14 * time.Second
+	mcpResponseReserve = 50 * time.Millisecond
+	mcpProbeAfter      = 1250 * time.Millisecond
+	mcpProbeBudget     = 500 * time.Millisecond
 )
 
 var (
@@ -94,7 +96,7 @@ func RecallEvidence(ctx context.Context, prefs MemoryPreferences, gateway ports.
 	// the caller supplies a shorter deadline than the app's transport.
 	deadline := time.Now().Add(mcpRecallBudget)
 	if until, ok := ctx.Deadline(); ok {
-		if reserved := until.Add(-time.Until(until) / 10); reserved.Before(deadline) {
+		if reserved := until.Add(-min(time.Until(until)/10, mcpResponseReserve)); reserved.Before(deadline) {
 			deadline = reserved
 		}
 	}
@@ -113,19 +115,21 @@ func RecallEvidence(ctx context.Context, prefs MemoryPreferences, gateway ports.
 			replies <- response{i, items, err}
 		}()
 	}
-	// An empty response must not shorten a peer's opportunity to find a hit.
+	// Keep a slow search alive through the caller's budget. With a long
+	// deadline and one useful reply, check the other endpoint for a stall.
+	// A probe must never block collection of the search result.
 	ordered := make([]response, len(selected))
-	var grace <-chan time.Time
 	var first error
+	var stalled <-chan struct{}
 collect:
-	for range selected {
+	for n := range selected {
 		select {
 		case reply := <-replies:
 			ordered[reply.index] = reply
-			if reply.err == nil && len(reply.items) > 0 && grace == nil && len(selected) > 1 {
-				grace = time.After(mcpPeerGrace)
+			if n == 0 && len(selected) == 2 && reply.err == nil && len(reply.items) != 0 && time.Until(deadline) > 2*time.Second {
+				stalled = mcpWatchPeer(work, gateway, selected[1-reply.index].Target)
 			}
-		case <-grace:
+		case <-stalled:
 			break collect
 		case <-work.Done():
 			first = work.Err()
@@ -136,7 +140,9 @@ collect:
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var records []domain.Evidence
+	// Reserve a slot for each successful gateway's highest ranked hit.
+	// A prepared context can have no timestamp and otherwise sort last.
+	var heads, rest []domain.Evidence
 	for _, reply := range ordered {
 		if reply.err != nil {
 			if first == nil {
@@ -144,12 +150,37 @@ collect:
 			}
 			continue
 		}
-		records = append(records, reply.items...)
+		if len(reply.items) > 0 {
+			heads = append(heads, reply.items[0])
+			rest = append(rest, reply.items[1:]...)
+		}
 	}
+	if len(heads)+len(rest) > MCPResultLimit {
+		sortMCPRecords(rest)
+		rest = rest[:max(0, MCPResultLimit-len(heads))]
+	}
+	records := append(heads, rest...)
 	if len(records) == 0 && first != nil {
 		return nil, first
 	}
 	return mcpRecords(records), nil
+}
+
+func mcpWatchPeer(ctx context.Context, gateway ports.MemoryGateway, target ports.MemoryTarget) <-chan struct{} {
+	stalled := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(mcpProbeAfter):
+		}
+		probe, cancel := context.WithTimeout(ctx, mcpProbeBudget)
+		defer cancel()
+		if err := gateway.Health(probe, target); err != nil && ctx.Err() == nil {
+			close(stalled)
+		}
+	}()
+	return stalled
 }
 
 func mcpQuery(query string) (string, error) {
@@ -160,13 +191,17 @@ func mcpQuery(query string) (string, error) {
 	return text, nil
 }
 
-func mcpRecords(records []domain.Evidence) []MCPRecord {
+func sortMCPRecords(records []domain.Evidence) {
 	slices.SortStableFunc(records, func(a, b domain.Evidence) int {
 		if c := b.CapturedAt.Compare(a.CapturedAt); c != 0 {
 			return c
 		}
 		return strings.Compare(a.SourceID, b.SourceID)
 	})
+}
+
+func mcpRecords(records []domain.Evidence) []MCPRecord {
+	sortMCPRecords(records)
 	if len(records) > MCPResultLimit {
 		records = records[:MCPResultLimit]
 	}

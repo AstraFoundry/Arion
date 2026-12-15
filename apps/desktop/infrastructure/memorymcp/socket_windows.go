@@ -3,6 +3,7 @@
 package memorymcp
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -42,33 +43,59 @@ func Listen(path string) (net.Listener, error) {
 
 // Dial opens the running app's named pipe.
 func Dial(path string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), appTimeout)
+	defer cancel()
+	return dialContext(ctx, path)
+}
+
+func dialContext(ctx context.Context, path string) (net.Conn, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, 0, 0)
-	if err != nil {
-		return nil, err
+	for {
+		handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OVERLAPPED, 0)
+		if err == nil {
+			return pipeConn(handle, path)
+		}
+		if !errors.Is(err, windows.ERROR_PIPE_BUSY) {
+			return nil, err
+		}
+		// A previous client connected before Accept created the next instance.
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
-	file := os.NewFile(uintptr(handle), path)
+}
+
+// Named pipes are file handles, not Winsock sockets. Overlapped I/O
+// lets os.File enforce the same deadlines as the Unix transport.
+type pipeConnection struct {
+	*os.File
+	address pipeAddress
+}
+
+func (c pipeConnection) LocalAddr() net.Addr  { return c.address }
+func (c pipeConnection) RemoteAddr() net.Addr { return c.address }
+func pipeConn(h windows.Handle, path string) (net.Conn, error) {
+	file := os.NewFile(uintptr(h), path)
 	if file == nil {
-		windows.CloseHandle(handle)
+		windows.CloseHandle(h)
 		return nil, errors.New("UNREACHABLE")
 	}
-	conn, err := net.FileConn(file)
-	file.Close()
-	if err != nil {
-		return nil, err
-	}
-	return conn, nil
+	return pipeConnection{file, pipeAddress(path)}, nil
 }
 
 type pipeListener struct {
-	mu      sync.Mutex
-	path    string
-	pending windows.Handle
-	first   bool
-	closed  bool
+	acceptMu   sync.Mutex
+	mu         sync.Mutex
+	connecting bool
+	path       string
+	pending    windows.Handle
+	first      bool
+	closed     bool
 }
 
 func (l *pipeListener) create() (windows.Handle, error) {
@@ -81,11 +108,11 @@ func (l *pipeListener) create() (windows.Handle, error) {
 	if err != nil {
 		return 0, err
 	}
-	flags := uint32(windows.PIPE_ACCESS_DUPLEX)
+	flags := uint32(windows.PIPE_ACCESS_DUPLEX | windows.FILE_FLAG_OVERLAPPED)
 	if l.first {
 		flags |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
 	}
-	handle, err := windows.CreateNamedPipe(name, flags, windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_NOWAIT|windows.PIPE_REJECT_REMOTE_CLIENTS, windows.PIPE_UNLIMITED_INSTANCES, 64*1024, 64*1024, 0, sa)
+	handle, err := windows.CreateNamedPipe(name, flags, windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_REJECT_REMOTE_CLIENTS, windows.PIPE_UNLIMITED_INSTANCES, 64*1024, 64*1024, 0, sa)
 	if err != nil {
 		return 0, err
 	}
@@ -94,60 +121,66 @@ func (l *pipeListener) create() (windows.Handle, error) {
 }
 
 func (l *pipeListener) Accept() (net.Conn, error) {
+	l.acceptMu.Lock()
+	defer l.acceptMu.Unlock()
+	event, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseHandle(event)
+	op := windows.Overlapped{HEvent: event}
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
 		return nil, net.ErrClosed
 	}
-	handle := l.pending
-	l.pending = 0
-	l.mu.Unlock()
-	if handle == 0 {
-		var err error
-		handle, err = l.create()
+	if l.pending == 0 {
+		l.pending, err = l.create()
 		if err != nil {
+			l.mu.Unlock()
 			return nil, err
 		}
 	}
-	for {
-		l.mu.Lock()
-		closed := l.closed
+	handle := l.pending
+	err = windows.ConnectNamedPipe(handle, &op)
+	if errors.Is(err, windows.ERROR_IO_PENDING) {
+		l.connecting = true
 		l.mu.Unlock()
-		if closed {
-			windows.CloseHandle(handle)
-			return nil, net.ErrClosed
-		}
-		err := windows.ConnectNamedPipe(handle, nil)
-		if errors.Is(err, windows.ERROR_PIPE_LISTENING) {
-			time.Sleep(50 * time.Millisecond)
-			continue
-		}
-		if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
-			windows.CloseHandle(handle)
-			return nil, err
-		}
-		break
+		var n uint32
+		err = windows.GetOverlappedResult(handle, &op, &n, true)
+		l.mu.Lock()
+		l.connecting = false
 	}
-	file := os.NewFile(uintptr(handle), l.path)
-	if file == nil {
+	l.pending = 0
+	closed := l.closed
+	l.mu.Unlock()
+	if closed {
 		windows.CloseHandle(handle)
-		return nil, errors.New("UNREACHABLE")
+		return nil, net.ErrClosed
 	}
-	conn, err := net.FileConn(file)
-	file.Close()
-	if err != nil {
+	if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
+		windows.CloseHandle(handle)
 		return nil, err
 	}
-	return conn, nil
+	return pipeConn(handle, l.path)
 }
 
 func (l *pipeListener) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closed {
+		return nil
+	}
 	l.closed = true
-	if l.pending != 0 {
-		windows.CloseHandle(l.pending)
+	if l.connecting {
+		// Accept owns the handle until the pending operation completes.
+		if err := windows.CancelIoEx(l.pending, nil); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
+			return err
+		}
+	} else if l.pending != 0 {
+		err := windows.CloseHandle(l.pending)
 		l.pending = 0
+		return err
 	}
 	return nil
 }
