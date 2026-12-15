@@ -44,6 +44,11 @@ try {
     inspectIMEProvisioning({ profilePath: settings.imeProvisioningProfile, identity: settings.identity, bundleIdentifier: info.CFBundleIdentifier });
   }
   const env = sqlcipherEnv({ ...stripAppleCredentials(process.env), ...center.env, ...signing?.env, CGO_ENABLED: '1' });
+  if (process.platform === 'win32') {
+    // SQLCipher's MinGW objects need the compiler runtime on clean machines.
+    // MyGo supplies its own -ldflags, so pass the external link flags through it.
+    env.MYGO_LDFLAGS = [env.MYGO_LDFLAGS, '-linkmode=external', '-extldflags=-static'].filter(Boolean).join(' ');
+  }
   if (settings) env.ARION_IME_SIGNED_BUILD = '1';
   else delete env.ARION_IME_SIGNED_BUILD;
   console.log(`Center profile: ${center.profile.url} (${center.profile.authMode}, ${center.fingerprint})`);
