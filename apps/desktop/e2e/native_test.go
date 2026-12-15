@@ -340,3 +340,20 @@ func TestDiagnosticExportNativeDialog(t *testing.T) {
 		t.Fatal("native export missing manifest/logs")
 	}
 }
+
+func TestNativeMemorySettings(t *testing.T) {
+	app.OpenSettings()
+	var window *mygo.Window
+	eventually(t, "memory settings opened", func() bool {
+		window = app.Windows()["settings"]
+		return window != nil && window.IsVisible()
+	})
+	app.Update(func(s *arion.State) {
+		s.Focus = arion.SettingsFocus{Section: settings.Memory, Seq: s.Focus.Seq + 1}
+	})
+	if !nonblank(capture(t, window, "memory-settings", 640, 440)) {
+		t.Fatal("memory settings content blank")
+	}
+	window.Close()
+	eventually(t, "memory settings released", func() bool { return app.Windows()["settings"] == nil })
+}
