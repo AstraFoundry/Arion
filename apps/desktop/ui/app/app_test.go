@@ -70,6 +70,8 @@ func (r *recorder) RefreshAccount()         { r.call("refresh-account") }
 func (r *recorder) SignOut()                { r.call("sign-out") }
 func (r *recorder) JoinHostedSyncWaitlist() { r.call("join-waitlist") }
 func (r *recorder) CheckStoredAccount()     { r.call("check-stored") }
+func (r *recorder) SignInDeepSeek()         { r.call("deepseek-sign-in") }
+func (r *recorder) CancelPolishDownload()   { r.call("cancel-polish-download") }
 func (r *recorder) SignInChatGPT()          { r.call("cloud-sign-in") }
 func (r *recorder) CancelCloud()            { r.call("cloud-cancel") }
 func (r *recorder) DisconnectCloud()        { r.call("cloud-disconnect") }

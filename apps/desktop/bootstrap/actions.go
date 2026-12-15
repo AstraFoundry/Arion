@@ -37,6 +37,7 @@ func (x actions) RetryModel() {
 		x.a.runResource(func() { x.a.activate(override) })
 	}
 }
+func (x actions) CancelPolishDownload()     { x.a.startPolish(false) }
 func (x actions) DownloadPolish()           { x.a.startPolish(true) }
 func (x actions) RetryPolish()              { x.DownloadPolish() }
 func (x actions) StartLevelMonitor()        { x.a.startMonitor() }

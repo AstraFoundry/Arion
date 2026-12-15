@@ -71,7 +71,7 @@ func PolishNoteOf(detail, provider string, reasoningAllowed bool) (Notice, bool)
 	case runtime.PolishQuotaExhausted:
 		return Notice{copy.PolishNoteQuotaTitle, copy.PolishNoteQuotaHint}, true
 	case runtime.PolishCredentialRejected:
-		if provider == runtime.CloudChatGPT {
+		if runtime.CloudAccount(provider) {
 			return Notice{copy.PolishNoteSignInTitle, copy.PolishNoteSignInHint}, true
 		}
 		return Notice{copy.PolishNoteCredentialTitle, copy.PolishNoteCredentialHint}, true

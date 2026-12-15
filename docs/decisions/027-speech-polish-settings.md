@@ -6,6 +6,8 @@ Accepted. Amends where [ADR 011](011-live-local-rewriting.md), [ADR 012](012-con
 
 The polish choice and cloud pages also appear in onboarding ([ADR 040](040-onboarding-account-polish-translation.md)). Formatting and context stay in Settings.
 
+[ADR 051](051-account-polishing-fallback.md) amends account choices, setup for restored connections and recovery after a connection failure.
+
 ## Context
 
 Settings › Model had grown into the settings of the whole path from speech to inserted text: recognition, polishing and where it runs, punctuation, Match the app and context. It kept the name of one part and an order shaped by when each feature arrived. Punctuation stayed visible but disabled while polishing was off.

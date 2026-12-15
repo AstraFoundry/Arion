@@ -10,20 +10,31 @@ const (
 	CloudConnected    CloudPhase = "connected"
 )
 
-// Cloud providers. ChatGPT signs in with a subscription; the others take
-// an API key. Their names are in config.
+// Cloud providers. Account and API key connections have distinct IDs. Their names are in config.
 const (
-	CloudChatGPT    = "chatgpt"
-	CloudOpenAI     = "openai"
-	CloudAnthropic  = "anthropic"
-	CloudGoogle     = "google"
-	CloudDeepSeek   = "deepseek"
-	CloudOpenRouter = "openrouter"
+	CloudChatGPT         = "chatgpt"
+	CloudDeepSeekAccount = "deepseek-account"
+	CloudOpenAI          = "openai"
+	CloudAnthropic       = "anthropic"
+	CloudGoogle          = "google"
+	CloudDeepSeek        = "deepseek"
+	CloudOpenRouter      = "openrouter"
 	// CloudOpenAICompatible and CloudAnthropicCompatible take a base URL
 	// plus an API key. Their wire protocols match the fixed providers.
 	CloudOpenAICompatible    = "openai-compatible"
 	CloudAnthropicCompatible = "anthropic-compatible"
 )
+
+// CloudAccount reports providers that sign in through the browser.
+func CloudAccount(id string) bool { return id == CloudChatGPT || id == CloudDeepSeekAccount }
+
+// CloudConfigured allows onboarding to continue offline with a restored
+// model. An unresolved failure for that connection still needs attention.
+func CloudConfigured(s *State) bool {
+	c := s.Cloud
+	return c.Phase == CloudConnected && c.Provider != "" && s.Preferences.CloudModel != "" &&
+		(c.Failure == "" || (c.FailureProvider != "" && c.FailureProvider != c.Provider))
+}
 
 // CloudKeyProviders are the API key providers in picker order.
 var CloudKeyProviders = []string{CloudOpenAI, CloudAnthropic, CloudGoogle, CloudDeepSeek, CloudOpenRouter, CloudOpenAICompatible, CloudAnthropicCompatible}

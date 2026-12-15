@@ -4,6 +4,8 @@
 
 Accepted. Supersedes the Settings-only placement of account, polishing and translation in [ADR 039](039-focused-onboarding.md).
 
+[ADR 051](051-account-polishing-fallback.md) amends account choices, setup for restored connections and recovery after a connection failure.
+
 ## Context
 
 [ADR 039](039-focused-onboarding.md) shortened first-run setup so optional pages did not delay the first dictation. That cut also removed account sign-in, the polish choice and cloud configuration, and the translation switch and shortcut. Those three belong in the first-run flow. The combined practice page, the explicit recognition download, and the rule that sign-in alone does not grant usage consent should stay.

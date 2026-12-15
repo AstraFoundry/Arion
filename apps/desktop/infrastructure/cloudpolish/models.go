@@ -7,6 +7,8 @@ import (
 	"unicode"
 )
 
+var deepSeekTiers = [][]string{{"flash"}, {"deepseek-chat"}}
+
 // tiers lists, per provider, the model families polishing starts on when
 // no model was chosen: the fast, inexpensive tier (GPT Luna, Claude Haiku,
 // DeepSeek Flash, Gemini Flash-Lite) that suits short rewrites with
@@ -20,7 +22,8 @@ var tiers = map[string][][]string{
 	Anthropic:           {{"haiku"}},
 	AnthropicCompatible: {{"haiku"}},
 	Google:              {{"flash-lite"}, {"flash"}},
-	DeepSeek:            {{"flash"}, {"deepseek-chat"}},
+	DeepSeek:            deepSeekTiers,
+	DeepSeekAccount:     deepSeekTiers,
 	OpenRouter:          {{"openai/", "luna"}, {"anthropic/", "haiku"}, {"deepseek/", "flash"}, {"google/", "flash-lite"}},
 }
 

@@ -17,15 +17,15 @@ import (
 	"github.com/AstraFoundry/republic"
 )
 
-// Provider IDs. ChatGPT signs in with the user's ChatGPT subscription; the
-// others take an API key.
+// Provider IDs. Account sign-ins have separate IDs from API keys.
 const (
-	ChatGPT    = "chatgpt"
-	OpenAI     = "openai"
-	Anthropic  = "anthropic"
-	Google     = "google"
-	DeepSeek   = "deepseek"
-	OpenRouter = "openrouter"
+	ChatGPT         = "chatgpt"
+	DeepSeekAccount = "deepseek-account"
+	OpenAI          = "openai"
+	Anthropic       = "anthropic"
+	Google          = "google"
+	DeepSeek        = "deepseek"
+	OpenRouter      = "openrouter"
 	// OpenAICompatible and AnthropicCompatible take the caller's base URL.
 	// Requests use Republic's openai and anthropic providers with that APIBase.
 	OpenAICompatible    = "openai-compatible"
@@ -42,12 +42,12 @@ func NeedsBase(id string) bool {
 
 // knownProviders is every provider that can hold a credential.
 func knownProviders() []string {
-	return append([]string{ChatGPT}, KeyProviders...)
+	return append([]string{ChatGPT, DeepSeekAccount}, KeyProviders...)
 }
 
 // Known reports a provider this package can connect.
 func Known(id string) bool {
-	if id == ChatGPT {
+	if id == ChatGPT || id == DeepSeekAccount {
 		return true
 	}
 	for _, p := range KeyProviders {
@@ -119,17 +119,29 @@ func normalizeBaseURL(raw string) (string, error) {
 	return raw, nil
 }
 
-// open builds the Republic provider for a credential. auth is the ChatGPT
-// signer; API keys go in the config. base replaces the endpoint in tests.
+// open builds the Republic provider for a credential. ChatGPT uses a token signer.
+// DeepSeek grants are confined to the official API with redirects off.
 // A compatible credential supplies its own base when base is empty, so the
 // product path does not read REPUBLIC_*_API_BASE. OpenAI-compatible calls
 // use chat completions; the fixed OpenAI provider keeps Republic's default.
-func open(c Credential, auth republic.Auth, client *http.Client, base string) (*republic.Provider, error) {
-	apiBase := base
+func (s *Service) open(c Credential, auth republic.Auth) (*republic.Provider, error) {
+	apiBase := s.base
 	if apiBase == "" && NeedsBase(c.Provider) {
 		apiBase = c.BaseURL
 	}
-	config := republic.ProviderConfig{HTTPClient: client, APIBase: apiBase, MaxRetries: &retries, Timeout: 30 * time.Second}
+	config := republic.ProviderConfig{HTTPClient: s.client, APIBase: apiBase, MaxRetries: &retries, Timeout: 30 * time.Second}
+	if c.Provider == DeepSeekAccount {
+		// Republic also prefixes /models with /anthropic/v1 in messages
+		// mode. Only completions use Messages on the account route.
+		config.APIBase = deepSeekAPI
+		config.Auth = republic.HeaderAuth{Name: deepSeekHeader, Value: c.AccountToken}
+		config.Headers = s.deepSeekHeaders()
+		config.HTTPClient = s.deepSeekClient()
+		return republic.NewProvider(republic.ProviderSpec{Name: DeepSeek, Formats: []string{"chat"},
+			SelectFormat: func(string, string) republic.ChatFormat {
+				return republic.WireFormat{Format: "messages", Dialect: DeepSeek}
+			}}, config)
+	}
 	if c.Provider == ChatGPT {
 		config.Auth = auth
 		config.Headers = http.Header{}

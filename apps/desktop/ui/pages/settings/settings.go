@@ -536,6 +536,11 @@ func (p *Page) modelSection(c *ui.Context, store runtime.Store, tokens theme.Tok
 			kit.Group(c, tokens, messages.Text(copy.ModelOthers), func() { modelchoice.Others(c, store, tokens) })
 		}
 	case modelCloud:
-		ui.Column(c).Gap(theme.GapGroup).Children(func() { cloud.Pages(c, store, tokens, &p.cloud) })
+		ui.Column(c).Gap(theme.GapGroup).Children(func() {
+			cloud.Pages(c, store, tokens, &p.cloud)
+			if p.cloud.InUse(store.State.Cloud) {
+				polish.Fallback(c, store, tokens)
+			}
+		})
 	}
 }

@@ -145,7 +145,7 @@ func reasoningMandatory(err error) bool {
 // NewAPICompletion is an explicit evaluation entry point for API-key or local
 // compatible endpoints. It never reads stored credentials or signs in.
 func NewAPICompletion(provider, key, model, base, format string) (*Service, error) {
-	if provider == ChatGPT || !Known(provider) || key == "" || model == "" {
+	if provider == ChatGPT || provider == DeepSeekAccount || !Known(provider) || key == "" || model == "" {
 		return nil, errors.New("explicit API provider, key and model required")
 	}
 	if NeedsBase(provider) {
@@ -158,7 +158,7 @@ func NewAPICompletion(provider, key, model, base, format string) (*Service, erro
 	if format != "" && format != "chat" && format != "responses" {
 		return nil, errors.New("unsupported completion wire format")
 	}
-	s := New(nil, nil, nil)
+	s := New(nil, nil, nil, "")
 	s.credential = Credential{Provider: provider, APIKey: key}
 	if NeedsBase(provider) {
 		s.credential.BaseURL = base

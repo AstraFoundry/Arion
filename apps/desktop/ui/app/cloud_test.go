@@ -22,20 +22,21 @@ func TestCloudPages(t *testing.T) {
 	nav := &cloud.Nav{}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Gap(8).Padding(16).Children(func() { cloud.Pages(c, store, theme.Resolve(false), nav) })
-	}, 560, 760) // tall enough for the failure notice and its action
+	}, 560, 840) // tall enough for the failure notice and its action
 	en := copy.For(copy.English)
 	state.Cloud = runtime.Cloud{Phase: runtime.CloudDisconnected}
 	settle(tt)
-	for _, id := range append([]string{runtime.CloudChatGPT}, runtime.CloudKeyProviders...) {
+	for _, id := range append([]string{runtime.CloudChatGPT, runtime.CloudDeepSeekAccount}, runtime.CloudKeyProviders...) {
 		if !hasText(tt, config.CloudProviders[id]) {
 			t.Fatalf("missing %s: %q", id, tt.Texts())
 		}
 	}
-	// ChatGPT is under Subscriptions; every key provider under API keys.
+	// Both account rows precede the API keys.
 	texts := tt.Texts()
 	subs, keys := firstExact(texts, en.Text(copy.CloudSubscriptions)), firstExact(texts, en.Text(copy.CloudAPIKeys))
 	chatgpt := firstExact(texts, config.CloudProviders[runtime.CloudChatGPT])
-	if subs < 0 || keys < 0 || !(subs < chatgpt && chatgpt < keys) || hasText(tt, en.Text(copy.CloudInUse)) {
+	deepseek := firstExact(texts, config.CloudProviders[runtime.CloudDeepSeekAccount])
+	if subs < 0 || keys < 0 || !(subs < chatgpt && chatgpt < deepseek && deepseek < keys) || hasText(tt, en.Text(copy.CloudInUse)) {
 		t.Fatalf("groups: %q", texts)
 	}
 	for _, id := range runtime.CloudKeyProviders {

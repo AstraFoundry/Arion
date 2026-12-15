@@ -35,7 +35,17 @@ func (r polishRouter) engine() ports.Rewriter {
 }
 
 func (r polishRouter) Rewrite(ctx context.Context, req ports.RewriteRequest) (ports.RewriteResult, error) {
-	return r.engine().Rewrite(ctx, req)
+	engine := r.engine()
+	if engine != r.a.cloud {
+		return engine.Rewrite(ctx, req)
+	}
+	var fallback rewriteAttempt
+	if r.a.rewriter.Status().Installed {
+		fallback = r.a.rewriter.RewriteFallback
+	}
+	return rewriteWithFallback(ctx, req, engine.Rewrite, fallback, func(reason string) {
+		r.a.recordEntry(diagnostics.Entry{Event: "cloud_fallback", Reason: reason})
+	})
 }
 
 func (r polishRouter) End(id contracts.Identity) {
@@ -74,6 +84,10 @@ func (a *App) rememberCloudModel(model string) {
 	a.cloud.SetModel(model)
 }
 
+func (x actions) SignInDeepSeek() {
+	language := string(x.a.preferences().UILanguage)
+	go func() { _ = x.a.cloud.SignInDeepSeek(language) }()
+}
 func (x actions) SignInChatGPT()   { go func() { _ = x.a.cloud.SignInChatGPT() }() }
 func (x actions) CancelCloud()     { x.a.cloud.Cancel() }
 func (x actions) DisconnectCloud() { go func() { _ = x.a.cloud.Disconnect() }() }
