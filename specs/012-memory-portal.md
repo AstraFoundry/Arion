@@ -1,6 +1,6 @@
 # 012 Memory portal
 
-Arion captures evidence on this device, redacts it, keeps it encrypted, and forwards it to memory gateways the user connects. It does not build long-term memory of its own; extraction, consolidation and cross-agent recall belong to the gateway. Memory then feeds Arion's own recognition vocabulary. [ADR 051](../docs/decisions/051-memory-portal.md) records the decision.
+Arion captures evidence on this device, redacts it, keeps it encrypted, and forwards it to memory gateways the user connects. It does not build long-term memory of its own; extraction, consolidation and cross-agent recall belong to the gateway. Memory then feeds Arion's own recognition vocabulary. [ADR 052](../docs/decisions/052-memory-portal.md) records the decision.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ MPT-05: Screen text is captured only on explicit request: the `Memory.CaptureSho
 
 ### Processing and storage
 
-MPT-06: Evidence is stored in one local SQLCipher database (page encryption with per-page HMAC, [ADR 051](../docs/decisions/051-memory-portal.md)) under [PRV-04](005-privacy.md), with its key in the OS keystore and temporary storage in memory; a key or tag failure fails closed and is shown. The store keeps per-target delivery state (the outbox), supports full-text search including Chinese, and deletes records older than `Memory.RetentionDays` (default 30, 1 to 365). **Delete all** removes every record and the outbox. Capture never waits for the network, a gateway or inference.
+MPT-06: Evidence is stored in one local SQLCipher database (page encryption with per-page HMAC, [ADR 052](../docs/decisions/052-memory-portal.md)) under [PRV-04](005-privacy.md), with its key in the OS keystore and temporary storage in memory; a key or tag failure fails closed and is shown. The store keeps per-target delivery state (the outbox), supports full-text search including Chinese, and deletes records older than `Memory.RetentionDays` (default 30, 1 to 365). **Delete all** removes every record and the outbox. Capture never waits for the network, a gateway or inference.
 
 MPT-07: Before a record is stored, deterministic redaction replaces secrets with a `[redacted:<kind>]` marker: private key blocks, bearer and basic authorization values, well-known API key and token prefixes, passwords in URLs, JWTs and card numbers that pass the Luhn check. The record keeps how many of each kind were replaced, never the values. Redaction runs on every source, before storage and before any inference.
 

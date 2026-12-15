@@ -22,6 +22,11 @@ func Choice(c *ui.Context, store runtime.Store, tokens theme.Tokens) {
 	case runtime.PolishOn(state):
 		selected = local
 	}
+	cloudDetail := messages.Text(copy.PolishCloudOption)
+	configured := runtime.CloudConfigured(state)
+	if configured {
+		cloudDetail = state.Preferences.CloudModel
+	}
 	localDetail := messages.DownloadSize(state.Polish.SizeBytes)
 	unsupported := state.Polish.State == runtime.PolishUnsupported
 	switch {
@@ -41,7 +46,7 @@ func Choice(c *ui.Context, store runtime.Store, tokens theme.Tokens) {
 			}{
 				{off, messages.Text(copy.PolishOff), messages.Text(copy.PolishOffDetail), false},
 				{local, messages.Text(copy.PolishEngineLocal), localDetail, unsupported},
-				{cloud, messages.Text(copy.PolishEngineCloud), messages.Text(copy.PolishCloudOption), false},
+				{cloud, messages.Text(copy.PolishEngineCloud), cloudDetail, false},
 			} {
 				if i > 0 {
 					kit.Divider(c, tokens)
@@ -64,7 +69,11 @@ func Choice(c *ui.Context, store runtime.Store, tokens theme.Tokens) {
 							if option.disabled {
 								title.TextColor(tokens.Muted)
 							}
-							ui.Text(c, option.detail).FontSize(theme.Caption).TextColor(tokens.Muted)
+							// Keep the row stable when the download size changes to CJK text.
+							detail := ui.Text(c, option.detail).FontSize(theme.Caption).MinHeight(21).TextColor(tokens.Muted)
+							if option.value == cloud && configured {
+								detail.MaxLines(1).Ellipsis("…")
+							}
 						})
 						if chosen && (!isLocal || ready) {
 							check := ui.Icon(c, icons.Check).FontSize(16).TextColor(tokens.AccentInk)

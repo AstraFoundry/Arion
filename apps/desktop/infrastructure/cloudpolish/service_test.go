@@ -79,7 +79,7 @@ func (m *memorySecrets) activeProvider(t *testing.T) string {
 }
 
 func newTestService(secrets SecretStore, base string) *Service {
-	s := New(secrets, func(string) error { return nil }, nil)
+	s := New(secrets, func(string) error { return nil }, nil, "1.2.3")
 	s.base = base
 	return s
 }

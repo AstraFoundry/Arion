@@ -34,7 +34,7 @@ const (
 	VocabularyKeyAccount = "vocabulary-key"
 	// CloudPolishAccount is the active cloud-polishing provider. The item
 	// JSON is {"provider":"<id>"} with no secret. CloudPolishProviderAccount
-	// holds that provider's API key or ChatGPT refresh token.
+	// holds an API key, ChatGPT refresh token or DeepSeek account grant.
 	CloudPolishAccount = "cloud-polish"
 	// MaxCredentialBlob is the Windows Credential Manager limit.
 	MaxCredentialBlob = 5 * 512

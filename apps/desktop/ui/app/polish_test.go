@@ -447,3 +447,32 @@ func TestContextRows(t *testing.T) {
 		t.Fatal("shown with polishing off")
 	}
 }
+
+func TestCloudFallbackDownloadConsent(t *testing.T) {
+	state, actions, store := fixture()
+	state.Preferences.Polish, state.Preferences.PolishEngine = true, runtime.PolishCloud
+	state.Polish = runtime.Polish{State: runtime.PolishOff, SizeBytes: 1280835840}
+	tt := ui.NewTester(func(c *ui.Context) {
+		polish.Fallback(c, store, theme.Resolve(false))
+	}, 420, 220)
+	settle(tt)
+	m := store.Copy()
+	expect(t, tt, true, m.Text(copy.CloudFallback), m.DownloadSize(state.Polish.SizeBytes))
+	if actions.called("download-polish") {
+		t.Fatal("unconfirmed download")
+	}
+	clicker(t, tt)(m.Text(copy.PolishDownload))
+	if !actions.called("download-polish") {
+		t.Fatal("missing download action")
+	}
+	state.Polish.State = runtime.PolishProvisioning
+	settle(tt)
+	clicker(t, tt)(m.Text(copy.PolishCancelDownload))
+	if !actions.called("cancel-polish-download") || !state.Preferences.Polish || state.Preferences.PolishEngine != runtime.PolishCloud {
+		t.Fatal("cancel changed selection")
+	}
+	state.Polish.State, state.Polish.Installed = runtime.PolishOff, true
+	settle(tt)
+	expect(t, tt, true, m.Text(copy.CloudFallbackReady))
+	expect(t, tt, false, m.Text(copy.PolishDownload))
+}

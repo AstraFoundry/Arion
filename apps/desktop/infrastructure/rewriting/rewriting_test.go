@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"arion.local/core/domain"
+	"arion.local/core/domain/ports"
 	"arion.local/desktop/infrastructure/provision"
 	"arion.local/models"
 )
@@ -85,6 +86,9 @@ func TestEnableDoesNotDownload(t *testing.T) {
 		if err := s.Enable(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := s.RewriteFallback(context.Background(), ports.RewriteRequest{Text: "offline"}); domain.DiagnosticCodeOf(err) != domain.CodeModelMissing {
+		t.Fatalf("missing fallback: %v", err)
 	}
 	if status := s.Status(); status.State != Off || status.Installed || status.Failure != "" {
 		t.Fatalf("missing model should await confirmation: %+v", status)

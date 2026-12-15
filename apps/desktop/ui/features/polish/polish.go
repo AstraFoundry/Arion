@@ -243,6 +243,27 @@ func statusBody(c *ui.Context, store runtime.Store, tokens theme.Tokens, showCon
 
 func cancelDownload(c *ui.Context, store runtime.Store, tokens theme.Tokens, variant kit.Variant) ui.Element {
 	return kit.Button(c, tokens, variant, store.Copy().Text(copy.PolishCancelDownload), true).OnClick(func() {
+		if store.State.Preferences.PolishEngine == runtime.PolishCloud {
+			store.Actions.CancelPolishDownload()
+			return
+		}
 		store.Actions.UpdatePreferences(func(prefs *runtime.Preferences) { prefs.Polish = false })
+	})
+}
+
+// Fallback offers the same explicit local download without changing engines.
+func Fallback(c *ui.Context, store runtime.Store, tokens theme.Tokens) {
+	p := store.State.Polish
+	if !store.State.Preferences.Polish || p.State == runtime.PolishUnsupported {
+		return
+	}
+	messages := store.Copy()
+	kit.Card(c.Key("cloud-fallback"), tokens).Children(func() {
+		detail := ""
+		if p.Installed && (p.State == runtime.PolishOff || p.State == runtime.PolishReady) {
+			detail = messages.Text(copy.CloudFallbackReady)
+		}
+		kit.Row(c, tokens, messages.Text(copy.CloudFallback), detail, func() {})
+		Status(c, store, tokens)
 	})
 }

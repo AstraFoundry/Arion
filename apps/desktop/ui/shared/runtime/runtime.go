@@ -694,6 +694,8 @@ type Actions interface {
 	RetryModel()
 	// DownloadPolish confirms the local model download and starts its worker.
 	DownloadPolish()
+	// CancelPolishDownload cancels provisioning without switching off cloud polish.
+	CancelPolishDownload()
 	// RetryPolish downloads or restarts the rewrite model after a failure.
 	RetryPolish()
 	UseBundle(id string)
@@ -799,6 +801,8 @@ type Actions interface {
 	// SignInChatGPT opens the ChatGPT sign-in in the browser for cloud
 	// polishing. It returns immediately.
 	SignInChatGPT()
+	// SignInDeepSeek opens the DeepSeek Platform authorization page.
+	SignInDeepSeek()
 	// ConnectCloudKey checks an API key for provider and connects it.
 	// baseURL is required for a compatible provider and ignored otherwise.
 	ConnectCloudKey(provider, key, baseURL string)

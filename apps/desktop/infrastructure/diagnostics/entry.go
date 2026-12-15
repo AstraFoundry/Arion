@@ -106,6 +106,10 @@ func (e Entry) valid() bool {
 		return false
 	}
 	switch e.Event {
+	case "cloud_fallback":
+		if e.Reason != domain.ReasonCloudConnection && e.Reason != domain.ReasonCloudTimeout && e.Reason != domain.ReasonCloudTokenNetwork {
+			return false
+		}
 	case "memory_failed", "memory_endpoint":
 	case "cloud_models_failed":
 	case "clipboard_target":

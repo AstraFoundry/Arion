@@ -4,6 +4,8 @@
 
 Accepted (product decision), amended by [ADR 024](024-shared-polishing-pipeline.md) for shared stages and enabled context transmission. The original context exclusion and single-call recipe below are superseded. Amended again so each provider keeps its own credential: one provider is active, and switching providers does not delete the others. Amends PRV-01 of [005](../../specs/005-privacy.md) and adds the cloud engine to [009](../../specs/009-contextual-rewrite.md#cloud-polishing). Extends [ADR 011](011-live-local-rewriting.md); [ADR 013](013-rewrite-context-on-device.md) is amended by ADR 024 for explicitly enabled cloud context.
 
+[ADR 051](051-account-polishing-fallback.md) amends account choices, setup for restored connections and recovery after a connection failure.
+
 ## Context
 
 Local polishing needs the bundled GGUF runtime, which at the time of this decision shipped only on macOS on Apple silicon ([ADR 018](018-staged-gguf-rewriting.md)); Windows x64 local GGUF rewriting was subsequently adopted in [ADR 025](025-windows-local-polishing.md). People who already pay for ChatGPT or hold a provider API key asked to polish with that model instead, during onboarding or in Settings, while keeping the local model as a choice.

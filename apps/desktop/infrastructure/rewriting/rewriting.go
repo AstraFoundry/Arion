@@ -270,6 +270,16 @@ func (s *Service) Ready() bool {
 
 // Rewrite satisfies ports.Rewriter.
 func (s *Service) Rewrite(ctx context.Context, req ports.RewriteRequest) (ports.RewriteResult, error) {
+	return s.rewrite(ctx, req, req.TargetLanguage != "")
+}
+
+// RewriteFallback starts an installed worker on demand after a network
+// failure. It never provisions missing resources.
+func (s *Service) RewriteFallback(ctx context.Context, req ports.RewriteRequest) (ports.RewriteResult, error) {
+	return s.rewrite(ctx, req, true)
+}
+
+func (s *Service) rewrite(ctx context.Context, req ports.RewriteRequest, allowStart bool) (ports.RewriteResult, error) {
 	s.mu.Lock()
 	s.speechJobs++
 	if s.rankingCancel != nil {
@@ -280,7 +290,7 @@ func (s *Service) Rewrite(ctx context.Context, req ports.RewriteRequest) (ports.
 	c := s.client
 	installed := s.status.Installed && s.store != nil
 	s.mu.Unlock()
-	if c == nil && req.TargetLanguage != "" && installed {
+	if c == nil && allowStart && installed {
 		if err := s.Enable(ctx); err != nil {
 			return ports.RewriteResult{}, err
 		}

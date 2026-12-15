@@ -116,6 +116,9 @@ func (p *Page) Render(c *ui.Context, store runtime.Store) {
 				if p.flow.Index > 0 {
 					kit.Button(c.Key("back"), tokens, kit.Ghost, messages.Text(copy.Back), true).OnClick(func() {
 						if step == onboarding.Polish && p.cloudOpen {
+							if state.Cloud.Busy() {
+								store.Actions.CancelCloud()
+							}
 							if !p.cloud.Back() {
 								p.cloudOpen = false
 							}
@@ -145,7 +148,7 @@ func (p *Page) Render(c *ui.Context, store runtime.Store) {
 				case onboarding.Polish:
 					if p.cloudOpen {
 						label, variant := messages.Text(copy.Continue), kit.Primary
-						if state.Cloud.Phase != runtime.CloudConnected || state.Preferences.CloudModel == "" {
+						if !runtime.CloudConfigured(state) {
 							label, variant = messages.Text(copy.Skip), kit.Ghost
 						}
 						kit.Button(c.Key("next"), tokens, variant, label, !state.Cloud.Busy()).OnClick(func() {
@@ -154,7 +157,7 @@ func (p *Page) Render(c *ui.Context, store runtime.Store) {
 						return
 					}
 					kit.Button(c.Key("next"), tokens, kit.Primary, messages.Text(copy.Continue), onboarding.Ready(step, state)).OnClick(func() {
-						if state.Preferences.Polish && state.Preferences.PolishEngine == runtime.PolishCloud {
+						if state.Preferences.Polish && state.Preferences.PolishEngine == runtime.PolishCloud && !runtime.CloudConfigured(state) {
 							p.cloudOpen = true
 							return
 						}
@@ -269,13 +272,25 @@ func (p *Page) step(c *ui.Context, store runtime.Store, tokens theme.Tokens, ste
 				ui.Text(c.Key("cloud-title"), cloud.Title(store, &p.cloud)).FontSize(theme.Title + 4).FontWeight(650).ContentTransition(ui.ContentTransition{})
 				ui.Scroll(c.Key("cloud-scroll")).Grow(1).Children(func() {
 					ui.Column(c.Key("cloud-" + p.cloud.Provider)).Width(Content).Gap(2 * theme.GapRelated).Transition(ui.ElementTransition{Animation: &theme.Page, Enter: &ui.Motion{Y: 8}}).
-						Children(func() { cloud.Pages(c, store, tokens, &p.cloud) })
+						Children(func() {
+							cloud.Pages(c, store, tokens, &p.cloud)
+							if p.cloud.InUse(state.Cloud) {
+								polish.Fallback(c, store, tokens)
+							}
+						})
 				})
 			})
 			return
 		}
 		heading(c, tokens, messages.Text(copy.OnbPolishTitle), messages.Text(copy.OnbPolishBody))
-		ui.Column(c).Width(Content).Children(func() { polish.Choice(c, store, tokens) })
+		ui.Column(c).Width(Content).Gap(theme.GapRelated).Children(func() {
+			polish.Choice(c, store, tokens)
+			if state.Preferences.Polish && state.Preferences.PolishEngine == runtime.PolishCloud && runtime.CloudConfigured(state) {
+				if kit.Button(c.Key("cloud-setup"), tokens, kit.Ghost, messages.Text(copy.CloudTitle), true).Clicked() {
+					p.cloudOpen = true
+				}
+			}
+		})
 	case onboarding.Permissions:
 		ui.Column(c).Width(Content).Gap(24).Children(func() {
 			ui.Column(c).Gap(8).Children(func() {

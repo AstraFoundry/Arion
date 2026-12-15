@@ -236,6 +236,10 @@ jobs:
       - name: Native window tests (macOS)
         if: runner.os == 'macOS' && matrix.suite != 'keyboard' && !inputs.skip-e2e
         run: node scripts/run-native-e2e.mjs
+      - name: Prepare Windows SQLCipher provider
+        if: runner.os == 'Windows' && matrix.suite != 'keyboard'
+        shell: bash
+        run: bash scripts/prepare-windows-sqlcipher.sh
       - name: Windows platform tests
         if: runner.os == 'Windows' && matrix.suite != 'keyboard'
         run: |

@@ -75,7 +75,7 @@ func Mark(c *ui.Context, tokens theme.Tokens, provider string, size float32) {
 	switch provider {
 	case runtime.CloudGoogle:
 		ui.Image(c, icons.Gemini).Size(size, size)
-	case runtime.CloudDeepSeek:
+	case runtime.CloudDeepSeek, runtime.CloudDeepSeekAccount:
 		ui.Image(c, icons.DeepSeek).Size(size, size)
 	default:
 		mark := map[string]*ui.SVG{runtime.CloudChatGPT: icons.OpenAI, runtime.CloudOpenAI: icons.OpenAI,
@@ -137,12 +137,17 @@ func Pages(c *ui.Context, store runtime.Store, tokens theme.Tokens, nav *Nav) {
 	notice(c, store, tokens, nav)
 }
 
+// InUse reports whether the active connection card is visible.
+func (n *Nav) InUse(cl runtime.Cloud) bool {
+	return n.Provider == "" && cl.Phase == runtime.CloudConnected && (!n.Compact || n.changing == "")
+}
+
 // list shows the provider in use, then the providers by how they connect:
 // signing in to a subscription, or an API key.
 func list(c *ui.Context, store runtime.Store, tokens theme.Tokens, nav *Nav) {
 	messages := store.Copy()
 	cl := store.State.Cloud
-	if cl.Phase == runtime.CloudConnected && (!nav.Compact || nav.changing == "") {
+	if nav.InUse(cl) {
 		kit.Group(c, tokens, messages.Text(copy.CloudInUse), func() { inUse(c, store, tokens) })
 		if nav.Compact {
 			if kit.Button(c.Key("cloud-change"), tokens, kit.Ghost, messages.Text(copy.CloudChange), true).Clicked() {
@@ -152,7 +157,7 @@ func list(c *ui.Context, store runtime.Store, tokens theme.Tokens, nav *Nav) {
 		}
 	}
 	kit.Group(c, tokens, messages.Text(copy.CloudSubscriptions), func() {
-		providers(c, store, tokens, nav, []string{runtime.CloudChatGPT})
+		providers(c, store, tokens, nav, []string{runtime.CloudChatGPT, runtime.CloudDeepSeekAccount})
 	})
 	kit.Group(c, tokens, messages.Text(copy.CloudAPIKeys), func() {
 		providers(c, store, tokens, nav, runtime.CloudKeyProviders)
@@ -200,8 +205,8 @@ func page(c *ui.Context, store runtime.Store, tokens theme.Tokens, nav *Nav) {
 		inUse(c, store, tokens)
 	case slices.Contains(cl.Saved, nav.Provider) && !cl.Busy():
 		saved(c, store, tokens, nav.Provider)
-	case nav.Provider == runtime.CloudChatGPT:
-		chatgpt(c, store, tokens, nav)
+	case runtime.CloudAccount(nav.Provider):
+		signIn(c, store, tokens, nav)
 	default:
 		key(c, store, tokens, nav)
 	}
@@ -222,12 +227,12 @@ func saved(c *ui.Context, store runtime.Store, tokens theme.Tokens, id string) {
 	})
 }
 
-func chatgpt(c *ui.Context, store runtime.Store, tokens theme.Tokens, nav *Nav) {
+func signIn(c *ui.Context, store runtime.Store, tokens theme.Tokens, nav *Nav) {
 	messages := store.Copy()
 	cl := store.State.Cloud
 	kit.Card(c, tokens).Children(func() {
 		ui.Column(c).Padding(20, 16).Gap(14).AlignItems(ui.Center).Children(func() {
-			Mark(c, tokens, runtime.CloudChatGPT, 32)
+			Mark(c, tokens, nav.Provider, 32)
 			if cl.Phase == runtime.CloudSigningIn {
 				ui.Row(c.Key("waiting")).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Spinner(c).Size(14, 14)
@@ -236,10 +241,14 @@ func chatgpt(c *ui.Context, store runtime.Store, tokens theme.Tokens, nav *Nav) 
 				cancel(c, store, tokens)
 				return
 			}
-			ui.Text(c, messages.Text(copy.CloudChatGPTDetail)).FontSize(theme.Body).TextColor(tokens.Muted)
-			if kit.Button(c.Key("chatgpt-sign-in"), tokens, kit.Primary, messages.Text(copy.CloudChatGPTSignIn), !cl.Busy()).Clicked() {
-				nav.connecting = runtime.CloudChatGPT
-				store.Actions.SignInChatGPT()
+			detail, label, start := copy.CloudChatGPTDetail, copy.CloudChatGPTSignIn, store.Actions.SignInChatGPT
+			if nav.Provider == runtime.CloudDeepSeekAccount {
+				detail, label, start = copy.CloudDeepSeekDetail, copy.CloudDeepSeekSignIn, store.Actions.SignInDeepSeek
+			}
+			ui.Text(c, messages.Text(detail)).FontSize(theme.Body).TextColor(tokens.Muted)
+			if kit.Button(c.Key(nav.Provider+"-sign-in"), tokens, kit.Primary, messages.Text(label), !cl.Busy()).Clicked() {
+				nav.connecting = nav.Provider
+				start()
 			}
 		})
 	})
@@ -336,7 +345,9 @@ func inUse(c *ui.Context, store runtime.Store, tokens theme.Tokens) {
 	messages := store.Copy()
 	cl := store.State.Cloud
 	detail := cl.Email
-	if cl.Provider != runtime.CloudChatGPT {
+	if cl.Provider == runtime.CloudDeepSeekAccount {
+		detail = messages.Text(copy.CloudAccountLabel)
+	} else if cl.Provider != runtime.CloudChatGPT {
 		detail = messages.Text(copy.CloudKeyLabel)
 	}
 	chosen := store.State.Preferences.CloudModel

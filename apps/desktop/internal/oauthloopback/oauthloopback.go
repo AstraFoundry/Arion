@@ -1,8 +1,8 @@
 // Package oauthloopback is the native-app half of an OAuth authorization
 // code flow (RFC 8252): PKCE S256, a random state, and a one-shot HTTP
 // listener on the loopback interface that receives the browser's redirect.
-// The hosted-sync sign-in and the ChatGPT sign-in for cloud polishing share
-// it; each owns its endpoints, client and error codes.
+// Hosted sync, ChatGPT and DeepSeek share it. Each sign-in owns its
+// endpoints, client and error codes.
 package oauthloopback
 
 import (
@@ -57,7 +57,8 @@ func Start(ctx context.Context, addr, path string, page func() []byte, state str
 	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		cb := Callback{State: q.Get("state"), Code: q.Get("code"), Error: q.Get("error")}
-		if s.state != "" && !MatchState(s.state, cb.State) {
+		if r.Method != http.MethodGet || len(q["code"]) > 1 || len(q["state"]) > 1 || len(q["error"]) > 1 ||
+			(s.state != "" && !MatchState(s.state, cb.State)) {
 			// Do not fill the one callback slot. The real redirect can still
 			// arrive. The body stays empty so this is not the success page.
 			w.Header().Set("Cache-Control", "no-store")

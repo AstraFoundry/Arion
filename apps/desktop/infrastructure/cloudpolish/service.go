@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"arion.local/core/contracts"
 	"arion.local/core/domain"
@@ -27,6 +28,7 @@ import (
 // provider; it is not a secret.
 type Credential struct {
 	Provider     string `json:"provider"`
+	AccountToken string `json:"accountToken,omitempty"`
 	APIKey       string `json:"apiKey,omitempty"`
 	RefreshToken string `json:"refreshToken,omitempty"`
 	AccountID    string `json:"accountId,omitempty"`
@@ -38,6 +40,12 @@ type Credential struct {
 }
 
 func (c Credential) valid() bool {
+	if c.Provider == DeepSeekAccount {
+		return validGrant(c.AccountToken) && c.APIKey == "" && c.RefreshToken == "" && c.BaseURL == ""
+	}
+	if c.AccountToken != "" {
+		return false
+	}
 	if c.Provider == ChatGPT {
 		return c.RefreshToken != "" && c.AccountID != ""
 	}
@@ -73,7 +81,7 @@ type Phase string
 
 const (
 	Disconnected Phase = "disconnected"
-	// SigningIn waits for the ChatGPT sign-in in the browser.
+	// SigningIn waits for account authorization in the browser.
 	SigningIn Phase = "signing_in"
 	// Verifying checks an API key by listing the provider's models.
 	Verifying Phase = "verifying"
@@ -109,6 +117,7 @@ type Service struct {
 	browser func(string) error
 	page    func() []byte
 	client  *http.Client
+	version string
 	// issuer and base replace the production endpoints in tests.
 	issuer string
 	base   string
@@ -139,8 +148,8 @@ type Service struct {
 }
 
 // New prepares the service; it reads and sends nothing.
-func New(secrets SecretStore, browser func(string) error, page func() []byte) *Service {
-	return &Service{secrets: secrets, browser: browser, page: page, client: &http.Client{Transport: http.DefaultTransport},
+func New(secrets SecretStore, browser func(string) error, page func() []byte, version string) *Service {
+	return &Service{version: version, secrets: secrets, browser: browser, page: page, client: &http.Client{Transport: http.DefaultTransport},
 		issuer: chatgptIssuer, status: Status{Phase: Disconnected}}
 }
 
@@ -308,13 +317,13 @@ func (s *Service) end(generation uint64, err error) error {
 		return err
 	}
 	s.cancel = nil
-	c := s.credential
+	c, model := s.credential, s.model
 	attempt := s.attempt
 	s.mu.Unlock()
 	s.set(func(st *Status) {
 		*st = Status{Phase: Disconnected, Models: st.Models}
 		if c.valid() {
-			st.Phase, st.Provider, st.Email = Connected, c.Provider, c.Email
+			st.Phase, st.Provider, st.Email, st.Model = Connected, c.Provider, c.Email, model
 		} else {
 			st.Models = nil
 		}
@@ -354,7 +363,7 @@ func (s *Service) ConnectKey(provider, key, baseURL string) error {
 	if provider == ChatGPT || !c.valid() {
 		return s.end(generation, fail(CodeRejected, errors.New("unknown provider or empty key")))
 	}
-	p, err := open(c, nil, s.client, s.base)
+	p, err := s.open(c, nil)
 	if err != nil {
 		return s.end(generation, fail(CodeRejected, err))
 	}
@@ -377,12 +386,12 @@ func (s *Service) connect(ctx context.Context, generation uint64, c Credential, 
 	// The item is written under mu so a newer attempt or a disconnect can
 	// never be overwritten by this one.
 	s.mu.Lock()
-	if s.generation != generation {
+	if s.generation != generation || ctx.Err() != nil {
 		s.mu.Unlock()
 		if conn != nil {
 			_ = conn.provider.Close()
 		}
-		return fail(CodeCancelled, ctx.Err())
+		return s.end(generation, fail(CodeCancelled, ctx.Err()))
 	}
 	if c.Model == "" {
 		if s.credential.Provider == "" || s.credential.Provider == c.Provider {
@@ -592,7 +601,7 @@ func (s *Service) Disconnect() error {
 	}
 	s.generation++
 	s.closeLocked()
-	provider := s.credential.Provider
+	provider, token := s.credential.Provider, s.credential.AccountToken
 	s.credential = Credential{}
 	s.model = ""
 	var err error
@@ -613,6 +622,14 @@ func (s *Service) Disconnect() error {
 			st.Failure = CodeStore
 		}
 	})
+	if token != "" {
+		// Removing the local item is authoritative, including when offline.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if revokeErr := s.deepSeekRequest(ctx, "en_US", "users/logout", nil, token, nil); revokeErr != nil && err == nil {
+			return revokeErr
+		}
+	}
 	return err
 }
 
@@ -682,7 +699,7 @@ func (s *Service) ready(ctx context.Context) (*republic.Provider, error) {
 		}
 		auth.HTTPClient = s.client
 	}
-	p, err := open(c, auth, s.client, s.base)
+	p, err := s.open(c, auth)
 	if err != nil {
 		return nil, failReason(CodeRejected, domain.ReasonCloudProviderOpen, err)
 	}

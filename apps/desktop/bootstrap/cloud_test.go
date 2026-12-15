@@ -75,7 +75,7 @@ func TestCloudPolicyUsesSharedContext(t *testing.T) {
 // The router follows the engine preference per request.
 func TestPolishRouterFollowsEngine(t *testing.T) {
 	a := &App{prefs: application.DefaultPreferences("darwin"), keyboardModel: &keyboardmodel.Service{}, rewriter: &rewriting.Service{},
-		cloud: cloudpolish.New(noSecrets{}, func(string) error { return nil }, nil)}
+		cloud: cloudpolish.New(noSecrets{}, func(string) error { return nil }, nil, "1.2.3")}
 	router := polishRouter{a}
 	if router.engine() != ports.Rewriter(a.rewriter) {
 		t.Fatal("local engine not routed to the worker")
@@ -94,10 +94,10 @@ func TestPolishRouterFollowsEngine(t *testing.T) {
 // The UI lists the providers the cloud service connects, including which
 // ones ask for a base URL.
 func TestCloudProvidersMatchUI(t *testing.T) {
-	if !slices.Equal(arion.CloudKeyProviders, cloudpolish.KeyProviders) || arion.CloudChatGPT != cloudpolish.ChatGPT {
+	if !slices.Equal(arion.CloudKeyProviders, cloudpolish.KeyProviders) || arion.CloudChatGPT != cloudpolish.ChatGPT || arion.CloudDeepSeekAccount != cloudpolish.DeepSeekAccount {
 		t.Fatalf("UI %v, service %v", arion.CloudKeyProviders, cloudpolish.KeyProviders)
 	}
-	for _, id := range append([]string{cloudpolish.ChatGPT}, cloudpolish.KeyProviders...) {
+	for _, id := range append([]string{cloudpolish.ChatGPT, cloudpolish.DeepSeekAccount}, cloudpolish.KeyProviders...) {
 		if config.CloudProviders[id] == "" {
 			t.Fatalf("missing display name %s", id)
 		}
@@ -132,7 +132,7 @@ func TestContextSwitchesApplyToBothEngines(t *testing.T) {
 // load keeps a model that was already chosen, and disconnecting clears it.
 func TestApplyCloudRestoresProviderModel(t *testing.T) {
 	dir := t.TempDir()
-	cloud := cloudpolish.New(noSecrets{}, func(string) error { return nil }, nil)
+	cloud := cloudpolish.New(noSecrets{}, func(string) error { return nil }, nil, "1.2.3")
 	a := &App{
 		prefs:     application.Preferences{CloudModel: "deepseek-chat"},
 		prefStore: settings.Store{Path: filepath.Join(dir, "preferences.json")},

@@ -271,3 +271,50 @@ func TestOnboardingConsent(t *testing.T) {
 		}
 	}
 }
+
+// CLD-A04: both sign-ins are available without a key. A restored choice
+// can be edited, or continued without even listing models.
+func TestOnboardingAccountPolish(t *testing.T) {
+	for _, locale := range []copy.Locale{copy.English, copy.SimplifiedChinese} {
+		t.Run(string(locale), func(t *testing.T) {
+			state, actions, store := fixture()
+			state.Preferences.UILanguage = runtime.UILanguage(locale)
+			state.Model.State = runtime.ModelReady
+			state.Polish = runtime.Polish{State: runtime.PolishOff, SizeBytes: 1280835840}
+			page := onboarding.NewPage()
+			tt := ui.NewTester(func(c *ui.Context) { page.Render(c, store) }, OnboardingWidth, OnboardingHeight)
+			settle(tt)
+			m := store.Copy()
+			click := func(k copy.Key) { t.Helper(); clicker(t, tt)(m.Text(k)) }
+			click(copy.OnbContinueLocally)
+			click(copy.Continue)
+			click(copy.PolishEngineCloud)
+			click(copy.Continue)
+			expect(t, tt, true, config.CloudProviders[runtime.CloudChatGPT], config.CloudProviders[runtime.CloudDeepSeekAccount])
+			clicker(t, tt)(config.CloudProviders[runtime.CloudDeepSeekAccount])
+			expect(t, tt, true, m.Text(copy.CloudDeepSeekDetail))
+			expect(t, tt, false, m.Text(copy.CloudKeyPlaceholder))
+			click(copy.CloudDeepSeekSignIn)
+			if !actions.called("deepseek-sign-in") || actions.called("cloud-sign-in") {
+				t.Fatal("wrong sign-in")
+			}
+			state.Cloud = runtime.Cloud{Phase: runtime.CloudConnected, Provider: runtime.CloudDeepSeekAccount, Models: []string{"deepseek-flash"}}
+			state.Preferences.CloudModel = "deepseek-flash"
+			settle(tt)
+			expect(t, tt, true, m.Text(copy.CloudInUse), m.Text(copy.CloudFallback), m.Text(copy.CloudAccountLabel))
+			if actions.called("download-polish") {
+				t.Fatal("connection started a download")
+			}
+			click(copy.Back)
+			state.Cloud.Models = nil
+			actions.calls = nil
+			settle(tt)
+			expect(t, tt, true, m.Text(copy.CloudTitle), "deepseek-flash")
+			click(copy.Continue)
+			expect(t, tt, true, m.Text(copy.OnbPermissionsTitle))
+			if len(actions.calls) != 0 {
+				t.Fatalf("restored setup made calls %v", actions.calls)
+			}
+		})
+	}
+}

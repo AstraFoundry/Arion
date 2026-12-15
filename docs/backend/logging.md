@@ -4,6 +4,7 @@ The desktop records structured English JSONL events locally in `<data directory>
 
 ## Events and ownership
 
+- A local attempt following a network failure emits `cloud_fallback` with only the connection, token network or timeout reason. The final rewrite event records the outcome.
 - Cloud model-list failures emit `cloud_models_failed` with a closed `cloudModels` payload: the stable failure code and optional numeric `httpStatus`. A missing status is omitted, including response-parsing failures where the provider library does not retain it. API-key checks and model refresh share this observer; it records no provider URLs, credentials, model IDs, headers or response bodies.
 
 - `packages/core/domain/ports.Diagnostics` carries only pipeline stage, random session identity/generation, elapsed duration, stable failure code, closed pipeline phase/reason, queue metrics and validation verdict. Application code observes target capture, recognizer creation, audio start, context reads, recognizer finish, acoustic finalization, live/final rewrite, validation and target commit. Observers must return immediately. Failed `rewrite_final` observations record a closed `phase` (`setup`, `preparation`, `selection`, `formatting`, `worker`) and closed `reason` category (such as `cloud_rate_limited`, `cloud_server_error`, `cloud_connection`, `rewrite_truncated` or `spelling_choice_invalid`) without provider text, URLs, credentials or prompts.

@@ -1,4 +1,4 @@
-# ADR 051: Memory portal that captures locally and forwards to memory gateways
+# ADR 052: Memory portal that captures locally and forwards to memory gateways
 
 ## Status
 

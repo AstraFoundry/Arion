@@ -257,7 +257,7 @@ func New(opts Options) (*App, error) {
 	a.mic.Select(prefs.Microphone)
 	a.mic.SetGain(prefs.MicrophoneGain)
 	a.cloud = cloudpolish.New(keystore.Catalog{Service: desktopProfile(mygo.IsDev())}, browser.Open,
-		func() []byte { return callbackPage(copy.Locale(a.preferences().UILanguage)) })
+		func() []byte { return callbackPage(copy.Locale(a.preferences().UILanguage)) }, mygo.App.Version())
 	a.cloud.OnModelListFailure(a.recordCloudModelFailure)
 	a.cloud.SetModel(prefs.CloudModel)
 	a.cloud.SetReasoningFallback(prefs.CloudReasoning)
@@ -961,7 +961,7 @@ func (a *App) startPolish(download bool) {
 			_ = a.keyboardModel.Enable(ctx)
 		}
 		a.rewriter.Refresh()
-		if p := a.preferences(); ctx.Err() == nil && ((p.Polish && p.PolishEngine == application.PolishLocal) || p.Keyboard.NeuralRanking) {
+		if p := a.preferences(); ctx.Err() == nil && ((p.Polish && (p.PolishEngine == application.PolishLocal || download)) || p.Keyboard.NeuralRanking) {
 			if download {
 				_ = a.rewriter.Download(ctx)
 			} else {
