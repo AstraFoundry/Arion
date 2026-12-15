@@ -126,21 +126,19 @@ func (a *App) captureScreenText() {
 	}()
 }
 
-func memoryCaptureAccelerator(p application.Preferences, recording string) (string, bool) {
-	key, ok := application.ClipboardShortcutKey(runtimeGOOS(), p.Memory.CaptureShortcut)
+func memoryCaptureAccelerator(platform string, p application.Preferences, recording string) (string, bool) {
+	key, ok := application.ClipboardShortcutKey(platform, p.Memory.CaptureShortcut)
 	if !ok {
 		return "", false
 	}
 	if recording != "" || application.HoldKeysConflict(key, p.HoldKey) || application.HoldKeysConflict(key, p.SecondHoldKey) || application.HoldKeysConflict(key, p.TranslateKey) {
 		return "", false
 	}
-	if clip, ok := application.ClipboardShortcutKey(runtimeGOOS(), p.Clipboard.Shortcut); ok && p.Clipboard.Enabled && application.HoldKeysConflict(key, clip) {
+	if clip, ok := application.ClipboardShortcutKey(platform, p.Clipboard.Shortcut); ok && p.Clipboard.Enabled && application.HoldKeysConflict(key, clip) {
 		return "", false
 	}
 	return clipboardAccelerator(key), true
 }
-
-func runtimeGOOS() string { return goruntime.GOOS }
 
 func (a *App) registerMemoryCaptureShortcut() {
 	m := a.portal
@@ -151,7 +149,7 @@ func (a *App) registerMemoryCaptureShortcut() {
 		mygo.GlobalShortcut.Unregister(m.screenShortcut)
 		m.screenShortcut = ""
 	}
-	accelerator, ok := memoryCaptureAccelerator(a.state.Preferences, a.state.Hold.Recording)
+	accelerator, ok := memoryCaptureAccelerator(goruntime.GOOS, a.state.Preferences, a.state.Hold.Recording)
 	if !ok {
 		return
 	}

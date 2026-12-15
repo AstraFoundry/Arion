@@ -114,25 +114,32 @@ func TestScreenCaptureStoresRedactedScreenText(t *testing.T) {
 }
 
 func TestMemoryCaptureShortcutIsOffUntilAssigned(t *testing.T) {
-	var prefs application.Preferences
-	if _, ok := memoryCaptureAccelerator(prefs, ""); ok {
-		t.Fatal("empty shortcut is active")
+	for _, platform := range []string{"darwin", "windows"} {
+		t.Run(platform, func(t *testing.T) {
+			var prefs application.Preferences
+			if _, ok := memoryCaptureAccelerator(platform, prefs, ""); ok {
+				t.Fatal("empty shortcut is active")
+			}
+			prefs.Memory.CaptureShortcut = "ctrl+shift+k"
+			key, ok := application.ClipboardShortcutKey(platform, prefs.Memory.CaptureShortcut)
+			if !ok {
+				t.Fatal("shortcut was rejected")
+			}
+			prefs.HoldKey = key
+			if _, ok := memoryCaptureAccelerator(platform, prefs, ""); ok {
+				t.Fatal("conflicting shortcut is active")
+			}
+			prefs.HoldKey = ""
+			if _, ok := memoryCaptureAccelerator(platform, prefs, "recording"); ok {
+				t.Fatal("shortcut stays active while a key is being recorded")
+			}
+			if _, ok := memoryCaptureAccelerator(platform, prefs, ""); !ok {
+				t.Fatal("assigned shortcut is inactive")
+			}
+		})
 	}
-	prefs.Memory.CaptureShortcut = "ctrl+shift+k"
-	key, ok := application.ClipboardShortcutKey(goruntime.GOOS, prefs.Memory.CaptureShortcut)
-	if !ok {
-		t.Fatal("shortcut was rejected")
-	}
-	prefs.HoldKey = key
-	if _, ok := memoryCaptureAccelerator(prefs, ""); ok {
-		t.Fatal("conflicting shortcut is active")
-	}
-	prefs.HoldKey = ""
-	if _, ok := memoryCaptureAccelerator(prefs, "recording"); ok {
-		t.Fatal("shortcut stays active while a key is being recorded")
-	}
-	if _, ok := memoryCaptureAccelerator(prefs, ""); !ok {
-		t.Fatal("assigned shortcut is inactive")
+	if _, ok := memoryCaptureAccelerator("linux", application.Preferences{Memory: application.MemoryPreferences{CaptureShortcut: "ctrl+shift+k"}}, ""); ok {
+		t.Fatal("unsupported platform accepted the shortcut")
 	}
 }
 
