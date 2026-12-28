@@ -558,6 +558,7 @@ func TestRecipeDisablesThinking(t *testing.T) {
 		{DeepSeek, "deepseek-flash", "responses", "/responses", expectReasoningNone},
 		{OpenRouter, "vendor/model", "responses", "/responses", expectReasoningNone},
 		{OpenRouter, "vendor/model", "chat", "/chat/completions", expectReasoningNone},
+		{TrustedRouter, "vendor/model", "", "/chat/completions", expectChatReasoningNone},
 	}
 	for _, tc := range cases {
 		t.Run(tc.provider+"/"+tc.model+"/"+tc.format, func(t *testing.T) {
@@ -694,6 +695,7 @@ func TestDefaultModel(t *testing.T) {
 		{DeepSeek, []string{"deepseek-reasoner", "deepseek-chat"}, "deepseek-chat"},
 		{Google, []string{"gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview"}, "gemini-3.5-flash-lite"},
 		{OpenRouter, []string{"anthropic/claude-haiku-4.5", "openai/gpt-6-luna", "meta/llama"}, "openai/gpt-6-luna"},
+		{TrustedRouter, []string{"anthropic/claude-haiku-5.5", "openai/gpt-5.6-luna", "openai/gpt-6-luna", "sao10k/l3-lunaris-8b"}, "openai/gpt-6-luna"},
 		{OpenAI, []string{"model-a", "model-b"}, ""},
 		{OpenAICompatible, []string{"gpt-6-luna", "custom"}, "gpt-6-luna"},
 		{AnthropicCompatible, []string{"claude-haiku-4-5", "local"}, "claude-haiku-4-5"},

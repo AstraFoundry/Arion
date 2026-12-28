@@ -363,6 +363,11 @@ func (s *Service) ConnectKey(provider, key, baseURL string) error {
 	if provider == ChatGPT || !c.valid() {
 		return s.end(generation, fail(CodeRejected, errors.New("unknown provider or empty key")))
 	}
+	if provider == TrustedRouter {
+		if err := s.checkTrustedRouterKey(ctx, key); err != nil {
+			return s.end(generation, err)
+		}
+	}
 	p, err := s.open(c, nil)
 	if err != nil {
 		return s.end(generation, fail(CodeRejected, err))

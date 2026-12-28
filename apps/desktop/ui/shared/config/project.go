@@ -43,6 +43,7 @@ var CloudProviders = map[string]string{
 	"deepseek-account":     "DeepSeek",
 	"deepseek":             "DeepSeek API",
 	"openrouter":           "OpenRouter",
+	"trustedrouter":        "TrustedRouter",
 	"openai-compatible":    "OpenAI compatible",
 	"anthropic-compatible": "Anthropic compatible",
 }
