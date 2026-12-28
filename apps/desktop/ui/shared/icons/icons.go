@@ -84,7 +84,9 @@ var (
 	OpenAI     = load("lobe-openai")
 	Anthropic  = load("lobe-anthropic")
 	OpenRouter = load("lobe-openrouter")
-	Gemini     = load("lobe-gemini")
+	// TrustedRouter is the service's own mark; LobeHub has none.
+	TrustedRouter = load("trustedrouter")
+	Gemini        = load("lobe-gemini")
 	// Discord is the community server's mark, in its brand color.
 	Discord  = load("logos-discord")
 	DeepSeek = load("lobe-deepseek")

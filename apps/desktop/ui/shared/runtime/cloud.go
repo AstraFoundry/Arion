@@ -19,6 +19,7 @@ const (
 	CloudGoogle          = "google"
 	CloudDeepSeek        = "deepseek"
 	CloudOpenRouter      = "openrouter"
+	CloudTrustedRouter   = "trustedrouter"
 	// CloudOpenAICompatible and CloudAnthropicCompatible take a base URL
 	// plus an API key. Their wire protocols match the fixed providers.
 	CloudOpenAICompatible    = "openai-compatible"
@@ -37,7 +38,7 @@ func CloudConfigured(s *State) bool {
 }
 
 // CloudKeyProviders are the API key providers in picker order.
-var CloudKeyProviders = []string{CloudOpenAI, CloudAnthropic, CloudGoogle, CloudDeepSeek, CloudOpenRouter, CloudOpenAICompatible, CloudAnthropicCompatible}
+var CloudKeyProviders = []string{CloudOpenAI, CloudAnthropic, CloudGoogle, CloudDeepSeek, CloudOpenRouter, CloudTrustedRouter, CloudOpenAICompatible, CloudAnthropicCompatible}
 
 // CloudNeedsBase reports a provider that asks for a base URL.
 func CloudNeedsBase(id string) bool {

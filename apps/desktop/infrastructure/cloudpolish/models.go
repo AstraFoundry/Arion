@@ -9,6 +9,9 @@ import (
 
 var deepSeekTiers = [][]string{{"flash"}, {"deepseek-chat"}}
 
+// routerTiers are the same tiers under a router's vendor prefixes.
+var routerTiers = [][]string{{"openai/", "luna"}, {"anthropic/", "haiku"}, {"deepseek/", "flash"}, {"google/", "flash-lite"}}
+
 // tiers lists, per provider, the model families polishing starts on when
 // no model was chosen: the fast, inexpensive tier (GPT Luna, Claude Haiku,
 // DeepSeek Flash, Gemini Flash-Lite) that suits short rewrites with
@@ -24,7 +27,8 @@ var tiers = map[string][][]string{
 	Google:              {{"flash-lite"}, {"flash"}},
 	DeepSeek:            deepSeekTiers,
 	DeepSeekAccount:     deepSeekTiers,
-	OpenRouter:          {{"openai/", "luna"}, {"anthropic/", "haiku"}, {"deepseek/", "flash"}, {"google/", "flash-lite"}},
+	OpenRouter:          routerTiers,
+	TrustedRouter:       routerTiers,
 }
 
 // unsuited marks variants that are not general text models, or not stable.

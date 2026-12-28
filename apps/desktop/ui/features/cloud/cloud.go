@@ -69,7 +69,7 @@ func Title(store runtime.Store, nav *Nav) string {
 	return store.Copy().Text(copy.CloudTitle)
 }
 
-// Mark draws a provider's LobeHub mark at size DIPs: monochrome marks in
+// Mark draws a provider's mark at size DIPs: monochrome marks in
 // text ink, Gemini and DeepSeek in their colors.
 func Mark(c *ui.Context, tokens theme.Tokens, provider string, size float32) {
 	switch provider {
@@ -80,7 +80,8 @@ func Mark(c *ui.Context, tokens theme.Tokens, provider string, size float32) {
 	default:
 		mark := map[string]*ui.SVG{runtime.CloudChatGPT: icons.OpenAI, runtime.CloudOpenAI: icons.OpenAI,
 			runtime.CloudOpenAICompatible: icons.OpenAI, runtime.CloudAnthropic: icons.Anthropic,
-			runtime.CloudAnthropicCompatible: icons.Anthropic, runtime.CloudOpenRouter: icons.OpenRouter}[provider]
+			runtime.CloudAnthropicCompatible: icons.Anthropic, runtime.CloudOpenRouter: icons.OpenRouter,
+			runtime.CloudTrustedRouter: icons.TrustedRouter}[provider]
 		ui.Icon(c, mark).FontSize(size).TextColor(tokens.Text)
 	}
 }

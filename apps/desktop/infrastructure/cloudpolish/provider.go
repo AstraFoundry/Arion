@@ -26,6 +26,7 @@ const (
 	Google          = "google"
 	DeepSeek        = "deepseek"
 	OpenRouter      = "openrouter"
+	TrustedRouter   = "trustedrouter"
 	// OpenAICompatible and AnthropicCompatible take the caller's base URL.
 	// Requests use Republic's openai and anthropic providers with that APIBase.
 	OpenAICompatible    = "openai-compatible"
@@ -33,7 +34,7 @@ const (
 )
 
 // KeyProviders accept an API key, in the order the picker lists them.
-var KeyProviders = []string{OpenAI, Anthropic, Google, DeepSeek, OpenRouter, OpenAICompatible, AnthropicCompatible}
+var KeyProviders = []string{OpenAI, Anthropic, Google, DeepSeek, OpenRouter, TrustedRouter, OpenAICompatible, AnthropicCompatible}
 
 // NeedsBase reports a provider whose endpoint comes from the credential.
 func NeedsBase(id string) bool {
@@ -89,6 +90,44 @@ func codexSpec() republic.ProviderSpec {
 			}
 			return models, nil
 		}}
+}
+
+// trustedRouterModels is the public model list, read without the key.
+const trustedRouterModels = "/models"
+
+// trustedRouterSpec is TrustedRouter's OpenAI-compatible API, which Republic
+// does not register. Only models with text output are listed.
+func trustedRouterSpec() republic.ProviderSpec {
+	return republic.ProviderSpec{Name: TrustedRouter, APIBase: "https://api.trustedrouter.com/v1", ModelsPath: trustedRouterModels,
+		Formats: []string{"chat", "responses"},
+		ModelsParams: func(previous any) map[string]string {
+			if previous != nil {
+				return nil
+			}
+			return map[string]string{"output_modalities": "text"}
+		}}
+}
+
+// trustedRouterKeySpec reads the key's own record: 401 means it was refused.
+func trustedRouterKeySpec() republic.ProviderSpec {
+	spec := trustedRouterSpec()
+	spec.ModelsPath, spec.ModelsParams = "/key", nil
+	spec.ParseModels = func(any) ([]republic.ModelInfo, error) { return nil, nil }
+	return spec
+}
+
+// configureTrustedRouter names the app and signs every request but the
+// public model list.
+func configureTrustedRouter(config *republic.ProviderConfig, key string) {
+	config.Headers = http.Header{}
+	config.Headers.Set("X-Title", "Arion")
+	auth := republic.HeaderAuth{Name: "Authorization", Value: "Bearer " + key}
+	config.Auth = republic.AuthFunc(func(ctx context.Context, r *http.Request) error {
+		if strings.HasSuffix(r.URL.Path, trustedRouterModels) {
+			return nil
+		}
+		return auth.Apply(ctx, r)
+	})
 }
 
 // retries bounds Republic's retries: a dictation waits on the request.
@@ -148,11 +187,29 @@ func (s *Service) open(c Credential, auth republic.Auth) (*republic.Provider, er
 		config.Headers.Set("originator", originator)
 		return republic.NewProvider(codexSpec(), config)
 	}
+	if c.Provider == TrustedRouter {
+		configureTrustedRouter(&config, c.APIKey)
+		return republic.NewProvider(trustedRouterSpec(), config)
+	}
 	if c.Provider == OpenAICompatible {
 		config.APIFormat = "chat"
 	}
 	config.APIKey = c.APIKey
 	return republic.GetProvider(republicName(c.Provider), config)
+}
+
+// checkTrustedRouterKey reports a refused key. TrustedRouter lists its
+// models to anyone, so a model list proves nothing about the key.
+func (s *Service) checkTrustedRouterKey(ctx context.Context, key string) error {
+	config := republic.ProviderConfig{HTTPClient: s.client, APIBase: s.base, MaxRetries: &retries, Timeout: 30 * time.Second}
+	configureTrustedRouter(&config, key)
+	p, err := republic.NewProvider(trustedRouterKeySpec(), config)
+	if err != nil {
+		return fail(CodeRejected, err)
+	}
+	defer func() { _ = p.Close() }()
+	_, err = s.listModels(ctx, p)
+	return err
 }
 
 // listModels returns the provider's chat model IDs, sorted.
